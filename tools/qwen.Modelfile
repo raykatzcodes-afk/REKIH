@@ -1,0 +1,15 @@
+# qwen4-workspace: qwen4:35b-a3b with a context it can actually work in.
+# Create (or update) it with:  ollama create qwen4-workspace -f tools/qwen.Modelfile
+# It shares the 36 GB of weights with qwen4:35b-a3b; nothing is downloaded or copied.
+#
+# Why: with no num_ctx set, Ollama picks a context from the GPU's memory; on a 16 GB card that is
+# 4096 tokens. Qwen thinks "high" by default, fills 4096 tokens fast, Ollama then drops the oldest
+# tokens (the question included) and the model keeps going with nothing to stop it.
+# 131072 timed out while loading on this PC (server.log, 2026-12-19), so 32768 it is.
+FROM qwen4:35b-a3b
+
+# How much it can see at once: prompt, conversation and its own thinking.
+PARAMETER num_ctx 32768
+
+# Longest single reply (thinking included). A runaway answer stops here instead of running forever.
+PARAMETER num_predict 16384

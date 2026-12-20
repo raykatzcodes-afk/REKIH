@@ -1,0 +1,342 @@
+// Main process: the window, the saved layout and the terminals (one pseudo-terminal per tab).
+'use strict';
+const { app, BrowserWindow, ipcMain, Menu, shell, dialog, desktopCapturer } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const net = require('net');
+const pty = require('@lydell/node-pty');
+const {
+  defaultWorkspace, isWorkspace, migrateWorkspace, resolveCwd, expandHome, sortEntries, looksBinary, shellFor, commandLine,
+} = require('./core');
+
+// Windows shows .ico best in the taskbar; macOS and Linux take the PNG.
+const ICON = path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+const MAX_OPEN_BYTES = 5 * 1024 * 1024; // the editor and the preview refuse bigger files
+const terms = new Map(); // tab id -> pty
+let win = null;
+
+const stateFile = () => path.join(app.getPath('userData'), 'workspace.json');
+
+function loadWorkspace() {
+  try {
+    const ws = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
+    if (isWorkspace(ws)) return migrateWorkspace(ws);
+  } catch { /* no saved layout yet, or unreadable: use the default */ }
+  return defaultWorkspace();
+}
+
+function saveWorkspace(ws) {
+  if (!isWorkspace(ws)) return;
+  fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
+  const tmp = stateFile() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(ws, null, 2));
+  fs.renameSync(tmp, stateFile());
+}
+
+function killAll() {
+  for (const p of terms.values()) {
+    try { p.kill(); } catch { /* already gone */ }
+  }
+  terms.clear();
+}
+
+// True if something already listens on the port (IPv4 or IPv6 localhost).
+function portInUse(port) {
+  const probe = (host) => new Promise((resolve) => {
+    const s = net.connect({ port, host });
+    const done = (v) => { s.destroy(); resolve(v); };
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+    s.setTimeout(500, () => done(false));
+  });
+  return Promise.all([probe('127.0.0.1'), probe('::1')]).then((r) => r.some(Boolean));
+}
+
+ipcMain.handle('ws:load', () => loadWorkspace());
+ipcMain.on('ws:save', (_e, ws) => saveWorkspace(ws));
+// Answers only once the file is written: the page reloads right after (switching projects).
+ipcMain.handle('ws:saveNow', (_e, ws) => { saveWorkspace(ws); return true; });
+ipcMain.on('app:quit', () => app.quit());
+// The page cannot reload itself: location.reload() counts as a navigation, which will-navigate
+// below refuses (that guard keeps the app window from leaving its own page). The main process can.
+ipcMain.on('ui:reload', (e) => e.sender.reload());
+ipcMain.handle('ws:reset', () => {
+  try { fs.rmSync(stateFile()); } catch { /* nothing saved */ }
+  return true;
+});
+
+ipcMain.handle('pty:spawn', async (e, o) => {
+  const old = terms.get(o.id);
+  if (old) { terms.delete(o.id); try { old.kill(); } catch { /* gone */ } }
+
+  const notes = [];
+  let command = o.command || '';
+  if (command && o.skipIfPort && await portInUse(o.skipIfPort)) {
+    notes.push(`Port ${o.skipIfPort} is already in use, so "${command}" was not started.`);
+    command = '';
+  }
+  const where = resolveCwd(o.cwd);
+  if (where.note) notes.push(where.note);
+  const { file, args } = shellFor(commandLine(command));
+
+  const send = (...a) => { if (!e.sender.isDestroyed()) e.sender.send(...a); };
+  for (const n of notes) send('pty:data', o.id, `\x1b[33m${n}\x1b[0m\r\n`);
+
+  let p;
+  try {
+    p = pty.spawn(file, args, {
+      name: 'xterm-256color',
+      cols: Math.max(2, o.cols | 0),
+      rows: Math.max(2, o.rows | 0),
+      cwd: where.cwd,
+      env: { ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'rekih' },
+    });
+  } catch (err) {
+    send('pty:data', o.id, `\x1b[31mCould not start ${file}: ${err.message}\x1b[0m\r\n`);
+    return { ok: false };
+  }
+  terms.set(o.id, p);
+  // Only the current terminal of a tab talks to the page. A replaced or killed one (a reload keeps
+  // the tab ids) would otherwise mark the new tab "exited" when its old shell goes away.
+  p.onData((d) => { if (terms.get(o.id) === p) send('pty:data', o.id, d); });
+  p.onExit(({ exitCode }) => {
+    if (terms.get(o.id) !== p) return;
+    terms.delete(o.id);
+    send('pty:exit', o.id, exitCode);
+  });
+  return { ok: true };
+});
+
+// The page calls this as it starts: a reload (Ctrl+R, Reset layout) rebuilds every tab,
+// so the terminals of the previous page go first.
+ipcMain.handle('pty:reset', () => { killAll(); return true; });
+ipcMain.on('pty:write', (_e, id, data) => { const p = terms.get(id); if (p) p.write(data); });
+ipcMain.on('pty:resize', (_e, id, cols, rows) => {
+  const p = terms.get(id);
+  if (p && cols > 1 && rows > 1) { try { p.resize(cols, rows); } catch { /* exited meanwhile */ } }
+});
+ipcMain.on('pty:kill', (_e, id) => {
+  const p = terms.get(id);
+  if (p) { terms.delete(id); try { p.kill(); } catch { /* gone */ } }
+});
+// ---------- files (explorer, preview, editor) ----------
+
+ipcMain.handle('fs:list', async (_e, dir) => {
+  const full = expandHome(dir);
+  try {
+    const items = await fs.promises.readdir(full, { withFileTypes: true });
+    const entries = items.map((d) => {
+      let isDir = d.isDirectory();
+      // Symlinks and junctions: follow them to know whether to show a folder.
+      if (d.isSymbolicLink()) { try { isDir = fs.statSync(path.join(full, d.name)).isDirectory(); } catch { /* broken */ } }
+      return { name: d.name, path: path.join(full, d.name), dir: isDir };
+    });
+    const parent = path.dirname(full);
+    return { path: full, parent: parent === full ? null : parent, entries: sortEntries(entries) };
+  } catch (err) {
+    return { path: full, error: err.code === 'EPERM' || err.code === 'EACCES' ? 'No permission to open this folder.' : err.message };
+  }
+});
+
+ipcMain.handle('fs:read', async (_e, file) => {
+  try {
+    const st = await fs.promises.stat(file);
+    if (st.isDirectory()) return { path: file, error: 'This is a folder.' };
+    if (st.size > MAX_OPEN_BYTES) return { path: file, tooBig: true, size: st.size, mtimeMs: st.mtimeMs };
+    const buf = await fs.promises.readFile(file);
+    if (looksBinary(buf)) return { path: file, binary: true, size: st.size, mtimeMs: st.mtimeMs };
+    return { path: file, text: buf.toString('utf8'), size: st.size, mtimeMs: st.mtimeMs };
+  } catch (err) {
+    return { path: file, error: err.message };
+  }
+});
+
+ipcMain.handle('fs:stat', async (_e, file) => {
+  try {
+    const st = await fs.promises.stat(file);
+    return { mtimeMs: st.mtimeMs, size: st.size };
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('fs:write', async (_e, file, text) => {
+  try {
+    await fs.promises.writeFile(file, text, 'utf8');
+    const st = await fs.promises.stat(file);
+    return { ok: true, mtimeMs: st.mtimeMs };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.on('fs:reveal', (_e, file) => shell.showItemInFolder(file));
+ipcMain.handle('fs:expand', (_e, p) => expandHome(p));
+ipcMain.handle('fs:pickFolder', async (_e, start) => {
+  const r = await dialog.showOpenDialog(win, { defaultPath: expandHome(start), properties: ['openDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+// Picture-in-picture: the windows and screens that can be shown (not this app's own window), with
+// a thumbnail each. The page then captures the chosen one with getUserMedia (desktop source id).
+ipcMain.handle('pip:sources', async () => {
+  const own = win ? win.getMediaSourceId() : '';
+  const list = await desktopCapturer.getSources({
+    types: ['window', 'screen'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: true,
+  });
+  return list.filter((s) => s.id !== own && s.name).map((s) => ({
+    id: s.id,
+    name: s.name,
+    screen: s.id.startsWith('screen:'),
+    thumb: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : null,
+    icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
+  }));
+});
+
+ipcMain.on('open:external', (_e, url) => {
+  if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+});
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1600,
+    height: 1000,
+    show: false,
+    title: 'REKIH',
+    backgroundColor: '#0b0d11',
+    autoHideMenuBar: true,
+    ...(fs.existsSync(ICON) ? { icon: ICON } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      webviewTag: true,
+    },
+  });
+  win.once('ready-to-show', () => {
+    // A test copy (AIWS_PROFILE) opens behind other windows without taking the focus.
+    if (process.env.AIWS_PROFILE) win.showInactive();
+    else { win.maximize(); win.show(); }
+  });
+  // Not 'did-start-loading' for killing old terminals: it also fires when a browser tab loads,
+  // which killed every terminal right after start. The page asks for it instead (pty:reset).
+  win.webContents.on('render-process-gone', killAll);
+  win.webContents.on('will-navigate', (ev) => ev.preventDefault());
+  win.on('closed', () => { killAll(); win = null; });
+
+  // Debugging: AIWS_DEBUG=1 prints the page's console; AIWS_SCREENSHOT=<file.png> saves a
+  // screenshot 15 s after start (used to check the layout without looking at the screen).
+  const debugLog = (line) => {
+    console.log(line);
+    if (process.env.AIWS_PROFILE) fs.appendFileSync(path.join(process.env.AIWS_PROFILE, 'debug.log'), line + '\n');
+  };
+  if (process.env.AIWS_DEBUG) {
+    win.webContents.on('console-message', (e, ...old) => {
+      const level = e.level != null ? e.level : old[0];
+      const message = e.message != null ? e.message : old[1];
+      debugLog(`[page ${level}] ${message}`);
+    });
+    win.webContents.on('preload-error', (_e, p, err) => debugLog(`[preload] ${err.message}`));
+  }
+  // AIWS_EVAL=<js> runs in the page 6 s after start (drives the UI for checks, e.g. open the drawer).
+  if (process.env.AIWS_EVAL) {
+    setTimeout(() => {
+      if (!win) return;
+      win.webContents.executeJavaScript(process.env.AIWS_EVAL)
+        .then((r) => debugLog('eval result: ' + JSON.stringify(r)))
+        .catch((err) => debugLog('eval failed: ' + err.message));
+    }, 6000);
+  }
+  // AIWS_SCRIPT=<file.js> (test copies only): a module `async (win, log) => {}` run in the main
+  // process 8 s after start. It can send real mouse and key input (win.webContents.sendInputEvent),
+  // which page scripts cannot fake, to check dragging the way a hand does.
+  if (process.env.AIWS_SCRIPT && process.env.AIWS_PROFILE) {
+    setTimeout(async () => {
+      if (!win) return;
+      try { await require(path.resolve(process.env.AIWS_SCRIPT))(win, debugLog); } catch (err) { debugLog('script failed: ' + err.stack); }
+    }, 8000);
+  }
+  if (process.env.AIWS_SCREENSHOT) {
+    setTimeout(async () => {
+      if (!win) return;
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(process.env.AIWS_SCREENSHOT, img.toPNG());
+      console.log('screenshot saved');
+    }, 15000);
+  }
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+// Pages inside browser tabs get no Node and no preload; pop-ups open in the system browser.
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-attach-webview', (_ev, prefs) => {
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.contextIsolation = true;
+  });
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+});
+
+function buildMenu() {
+  const isMac = process.platform === 'darwin';
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Reset layout…', click: () => win && win.webContents.send('ui:reset') },
+        { type: 'separator' },
+        { role: 'toggleDevTools' },
+        { role: 'togglefullscreen' },
+        { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ]));
+}
+
+// One click on the shortcut while it is open brings the window forward instead of a second copy.
+if (!process.env.AIWS_PROFILE && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  // AIWS_PROFILE=<folder>: a separate copy with its own saved layout (tests run beside the real one).
+if (process.env.AIWS_PROFILE) app.setPath('userData', process.env.AIWS_PROFILE);
+
+// Browser tabs present themselves as plain Chrome: with "Electron/..." and the app name in the
+// user agent, sites such as Google treat the tab as an unknown browser (and push Chrome on it).
+app.userAgentFallback = app.userAgentFallback
+  .replace(/\s(rekih|REKIH|ai-workspace|AI Workspace)\/\S+/gi, '')
+  .replace(/\sElectron\/\S+/, '');
+
+// The app was called "AI Workspace" before REKIH; its saved layout moves over once.
+function adoptOldLayout() {
+  if (process.env.AIWS_PROFILE) return;
+  const now = path.join(app.getPath('userData'), 'workspace.json');
+  const old = path.join(app.getPath('appData'), 'AI Workspace', 'workspace.json');
+  try {
+    if (!fs.existsSync(now) && fs.existsSync(old)) {
+      fs.mkdirSync(path.dirname(now), { recursive: true });
+      fs.copyFileSync(old, now);
+    }
+  } catch { /* start with the default layout */ }
+}
+
+// Windows groups taskbar buttons by this id and shows the app's own icon for it.
+  if (process.platform === 'win32') app.setAppUserModelId('com.rektek.rekih');
+  app.whenReady().then(() => {
+    adoptOldLayout();
+    buildMenu();
+    createWindow();
+    app.on('activate', () => { if (!win) createWindow(); });
+  });
+  app.on('window-all-closed', () => { killAll(); app.quit(); });
+}

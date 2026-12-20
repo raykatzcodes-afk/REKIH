@@ -1,0 +1,32 @@
+// The only bridge between the page and the main process.
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('ws', {
+  platform: process.platform,
+  load: () => ipcRenderer.invoke('ws:load'),
+  save: (workspace) => ipcRenderer.send('ws:save', workspace),
+  saveNow: (workspace) => ipcRenderer.invoke('ws:saveNow', workspace),
+  quit: () => ipcRenderer.send('app:quit'),
+  reload: () => ipcRenderer.send('ui:reload'),
+  reset: () => ipcRenderer.invoke('ws:reset'),
+  resetTerminals: () => ipcRenderer.invoke('pty:reset'),
+  spawn: (opts) => ipcRenderer.invoke('pty:spawn', opts),
+  write: (id, data) => ipcRenderer.send('pty:write', id, data),
+  resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+  kill: (id) => ipcRenderer.send('pty:kill', id),
+  files: {
+    list: (dir) => ipcRenderer.invoke('fs:list', dir),
+    read: (file) => ipcRenderer.invoke('fs:read', file),
+    stat: (file) => ipcRenderer.invoke('fs:stat', file),
+    write: (file, text) => ipcRenderer.invoke('fs:write', file, text),
+    reveal: (file) => ipcRenderer.send('fs:reveal', file),
+    expand: (p) => ipcRenderer.invoke('fs:expand', p),
+    pickFolder: (start) => ipcRenderer.invoke('fs:pickFolder', start),
+  },
+  openExternal: (url) => ipcRenderer.send('open:external', url),
+  pipSources: () => ipcRenderer.invoke('pip:sources'),
+  onData: (cb) => ipcRenderer.on('pty:data', (_e, id, data) => cb(id, data)),
+  onExit: (cb) => ipcRenderer.on('pty:exit', (_e, id, code) => cb(id, code)),
+  onReset: (cb) => ipcRenderer.on('ui:reset', () => cb()),
+});

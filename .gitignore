@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.log
+
+# The earlier Windows Terminal launcher: personal paths, kept on this PC only.
+terminal-layout/

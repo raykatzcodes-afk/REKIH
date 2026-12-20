@@ -1,0 +1,707 @@
+// The page: builds the split layout, then manages tabs (terminals, browsers, editors) inside each pane.
+// The layout object is the saved state; every change to it is written back (debounced) by save().
+// Pane elements are built once and kept (paneOf); splitting or removing a pane rebuilds only the
+// split boxes around them (a browser tab whose pane moves reloads its page, terminals carry on).
+'use strict';
+
+// Uncaught errors are kept here (and logged) so a debug run can read them back.
+window.__errors = [];
+window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+window.addEventListener('unhandledrejection', (e) => window.__errors.push(String(e.reason && e.reason.stack || e.reason)));
+
+const W = window.ws;
+const { resizePair, normaliseUrl, splitPane, removePane, dropZone, moveTab, openProject, workFolder, HOME_URL, QWEN_COMMAND, QWEN_CHAT_COMMAND, ALL_PROJECTS } = window.Layout;
+const tabs = new Map(); // tab id -> runtime { tab, pane, el, term?, fit?, webview?, editor?, exited? }
+const paneOf = new WeakMap(); // pane node -> pane runtime { node, root, tabsEl, body }
+let workspace = null;
+let saveTimer = null;
+let lastPane = null; // the pane last clicked or typed in: new terminals and opened files go there
+let explorer = null;
+
+const TERM_THEME = {
+  background: '#0f1115', foreground: '#d7dae0', cursor: '#4fd1a5', cursorAccent: '#0f1115',
+  selectionBackground: '#2f4f4588',
+  black: '#1b1f27', red: '#f07178', green: '#a6da95', yellow: '#eed49f', blue: '#7aa2f7',
+  magenta: '#c099ff', cyan: '#7dcfff', white: '#c8ccd4',
+  brightBlack: '#5c6370', brightRed: '#ff8b92', brightGreen: '#c3e88d', brightYellow: '#ffd580',
+  brightBlue: '#9ab8ff', brightMagenta: '#d7b4ff', brightCyan: '#a5e4ff', brightWhite: '#ffffff',
+};
+const FONT = '"Cascadia Mono", "Cascadia Code", Consolas, Menlo, "DejaVu Sans Mono", monospace';
+
+const NEW_TAB_KINDS = [
+  { label: 'Shell', kind: 'terminal', command: '' },
+  { label: 'Claude Code', kind: 'terminal', command: 'claude', hint: 'claude' },
+  { label: 'Codex', kind: 'terminal', command: 'codex', hint: 'codex' },
+  { label: 'Editor', kind: 'editor', hint: 'files + code editor' },
+  { label: 'Qwen', kind: 'terminal', command: QWEN_COMMAND, hint: 'local agent: reads files' },
+  { label: 'Qwen chat', kind: 'terminal', command: QWEN_CHAT_COMMAND, hint: 'chat only' },
+  { label: 'Browser', kind: 'browser', url: HOME_URL },
+];
+
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => W.save(workspace), 300);
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function iconButton(text, title, onClick) {
+  const b = el('button', 'iconbtn', text);
+  b.title = title;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function newId() {
+  return crypto.randomUUID();
+}
+
+function ensureIds(node) {
+  if (node.type === 'pane') {
+    node.id = node.id || newId();
+    node.tabs.forEach((t) => { t.id = t.id || newId(); });
+    node.active = Math.min(Math.max(0, node.active | 0), Math.max(0, node.tabs.length - 1));
+  } else {
+    node.children.forEach(ensureIds);
+  }
+}
+
+// ---------- splits ----------
+
+function buildNode(node) {
+  return node.type === 'split' ? buildSplit(node) : buildPane(node);
+}
+
+function buildSplit(node) {
+  const box = el('div', `split ${node.dir}`);
+  const kids = node.children.map(buildNode);
+  kids.forEach((kid, i) => {
+    if (i > 0) box.appendChild(gutter(node, i - 1, kids));
+    kid.style.flex = `${node.sizes[i]} 1 0`;
+    box.appendChild(kid);
+  });
+  return box;
+}
+
+function gutter(node, i, kids) {
+  const g = el('div', 'gutter');
+  const horizontal = node.dir === 'row';
+  g.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    g.setPointerCapture(e.pointerId);
+    g.classList.add('active');
+    document.body.classList.add('dragging', horizontal ? 'drag-x' : 'drag-y');
+    const box = g.parentElement;
+    const total = (horizontal ? box.clientWidth : box.clientHeight) || 1;
+    const sum = node.sizes.reduce((a, b) => a + b, 0);
+    const start = horizontal ? e.clientX : e.clientY;
+    const startSizes = node.sizes.slice();
+    const move = (ev) => {
+      const delta = ((horizontal ? ev.clientX : ev.clientY) - start) / total * sum;
+      node.sizes = resizePair(startSizes, i, delta);
+      kids[i].style.flex = `${node.sizes[i]} 1 0`;
+      kids[i + 1].style.flex = `${node.sizes[i + 1]} 1 0`;
+    };
+    const up = () => {
+      g.removeEventListener('pointermove', move);
+      g.removeEventListener('pointerup', up);
+      g.removeEventListener('pointercancel', up);
+      g.classList.remove('active');
+      document.body.classList.remove('dragging', 'drag-x', 'drag-y');
+      save();
+    };
+    g.addEventListener('pointermove', move);
+    g.addEventListener('pointerup', up);
+    g.addEventListener('pointercancel', up);
+  });
+  return g;
+}
+
+// ---------- panes and tabs ----------
+
+function buildPane(node) {
+  const known = paneOf.get(node);
+  if (known) return known.root;
+  const root = el('section', 'pane');
+  const bar = el('div', 'tabbar');
+  const tabsEl = el('div', 'tabs');
+  const body = el('div', 'body');
+  const pane = { node, root, tabsEl, body };
+  paneOf.set(node, pane);
+
+  const add = iconButton('+', 'New tab (Ctrl+Shift+T opens a shell)', () => showNewTabMenu(pane, add));
+  const right = iconButton('◫', 'Split right: a new shell beside this pane', () => splitWithShell(pane, 'row'));
+  const down = iconButton('⬓', 'Split down: a new shell below this pane', () => splitWithShell(pane, 'col'));
+  const max = iconButton('⤢', 'Fill the window with this pane (click again to put it back)', () => {
+    root.classList.toggle('maximized');
+    requestAnimationFrame(() => fitActive(pane));
+  });
+  bar.append(tabsEl, add, el('span', 'grow'), right, down, max);
+  root.append(bar, body);
+  const mark = () => { lastPane = pane; };
+  root.addEventListener('pointerdown', mark, true);
+  root.addEventListener('focusin', mark);
+
+  // A tab that already runs (dragged here from another pane) keeps its terminal, page or editor.
+  node.tabs.forEach((t) => { const r = tabs.get(t.id); if (r) adoptTab(pane, r); else createTab(pane, t); });
+  renderTabs(pane);
+  return root;
+}
+
+function adoptTab(pane, r) {
+  r.pane = pane;
+  // A tab shown in the picture-in-picture box stays there; it comes back to its (new) pane later.
+  if (!r.pip && r.el.parentElement !== pane.body) pane.body.appendChild(r.el);
+}
+
+// ---------- dragging tabs ----------
+// Press on a tab and move: a sheet covers the window (browser pages and terminals would take the
+// mouse otherwise), a box shows where it will land, and letting go moves the tab there:
+// another pane's tab bar or middle joins that pane, an edge makes a new pane on that side.
+
+let justDragged = false;
+
+function panesOnScreen() {
+  const max = document.querySelector('.pane.maximized');
+  const out = [];
+  const walk = (n) => {
+    if (n.type === 'split') return n.children.forEach(walk);
+    const p = paneOf.get(n);
+    if (p && p.root.isConnected && (!max || p.root === max)) out.push(p);
+  };
+  walk(workspace.root);
+  return out;
+}
+
+function findDrop(x, y) {
+  for (const p of panesOnScreen()) {
+    const box = p.root.getBoundingClientRect();
+    const bar = p.root.querySelector('.tabbar').getBoundingClientRect();
+    const zone = dropZone(box, bar, x, y);
+    if (!zone) continue;
+    let index;
+    let mark = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+    const mid = { x: (box.left + box.right) / 2, y: (bar.bottom + box.bottom) / 2 };
+    if (zone === 'tabs') {
+      index = [...p.tabsEl.children].filter((tb) => {
+        const r = tb.getBoundingClientRect();
+        return r.left + r.width / 2 < x;
+      }).length;
+    }
+    if (zone === 'left') mark.right = mid.x;
+    if (zone === 'right') mark.left = mid.x;
+    if (zone === 'top') { mark.top = bar.bottom; mark.bottom = mid.y; }
+    if (zone === 'bottom') mark.top = mid.y;
+    return { pane: p, zone, index, mark };
+  }
+  return null;
+}
+
+function startTabDrag(pane, t, b, e) {
+  if (e.button !== 0 || e.target.closest('.x, input')) return;
+  const sx = e.clientX, sy = e.clientY;
+  const mark = document.getElementById('dropmark');
+  const ghost = document.getElementById('dragghost');
+  let dragging = false;
+  let drop = null;
+  b.setPointerCapture(e.pointerId);
+  const move = (ev) => {
+    if (!dragging) {
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+      dragging = true;
+      document.body.classList.add('dragging', 'drag-tab');
+      b.classList.add('dragging-src');
+      ghost.textContent = t.title;
+      ghost.style.display = 'block';
+    }
+    ghost.style.left = ev.clientX + 14 + 'px';
+    ghost.style.top = ev.clientY + 12 + 'px';
+    drop = findDrop(ev.clientX, ev.clientY);
+    if (drop) {
+      Object.assign(mark.style, {
+        display: 'block', left: drop.mark.left + 'px', top: drop.mark.top + 'px',
+        width: drop.mark.right - drop.mark.left + 'px', height: drop.mark.bottom - drop.mark.top + 'px',
+      });
+    } else {
+      mark.style.display = 'none';
+    }
+  };
+  const up = () => {
+    b.removeEventListener('pointermove', move);
+    b.removeEventListener('pointerup', up);
+    b.removeEventListener('pointercancel', cancel);
+    document.body.classList.remove('dragging', 'drag-tab');
+    b.classList.remove('dragging-src');
+    mark.style.display = 'none';
+    ghost.style.display = 'none';
+    if (!dragging) return;
+    justDragged = true;
+    setTimeout(() => { justDragged = false; }, 0);
+    if (drop) dropTab(pane, t, drop);
+  };
+  const cancel = () => { drop = null; up(); };
+  b.addEventListener('pointermove', move);
+  b.addEventListener('pointerup', up);
+  b.addEventListener('pointercancel', cancel);
+}
+
+function dropTab(from, t, drop) {
+  const res = moveTab(workspace.root, from.node, t, drop.pane.node, drop.zone, drop.index);
+  if (!res) return;
+  workspace.root = res.root;
+  const r = tabs.get(t.id);
+  const known = paneOf.get(res.pane);
+  if (known && r) adoptTab(known, r);
+  renderLayout();
+  const target = paneOf.get(res.pane);
+  if (from.root.isConnected) renderTabs(from);
+  else if (lastPane === from) lastPane = null;
+  lastPane = target;
+  activate(target, res.pane.active);
+  save();
+}
+
+// Rebuilds the split boxes from the saved tree, reusing every pane element.
+function renderLayout() {
+  document.getElementById('workspace').replaceChildren(buildNode(workspace.root));
+  requestAnimationFrame(() => {
+    for (const r of tabs.values()) fitTerm(r);
+  });
+}
+
+function splitWithShell(pane, dir) {
+  const node = { type: 'pane', id: newId(), active: 0, tabs: [] };
+  workspace.root = splitPane(workspace.root, pane.node, dir, node);
+  renderLayout();
+  const added = paneOf.get(node);
+  addTab(added, { title: 'Shell', kind: 'terminal', command: '', cwd: workFolder(workspace) });
+  save();
+}
+
+// A pane whose last tab closed goes away, unless it is the only one.
+function dropPaneIfEmpty(pane) {
+  if (pane.node.tabs.length || workspace.root === pane.node) return false;
+  workspace.root = removePane(workspace.root, pane.node);
+  if (lastPane === pane) lastPane = null;
+  renderLayout();
+  return true;
+}
+
+function firstPane(node = workspace.root) {
+  return node.type === 'pane' ? paneOf.get(node) : firstPane(node.children[0]);
+}
+
+// Where new things go: the pane last used, if it is still on screen.
+function targetPane() {
+  if (lastPane && lastPane.root.isConnected) return lastPane;
+  return firstPane();
+}
+
+function addTab(pane, fields) {
+  const t = { id: newId(), ...fields };
+  pane.node.tabs.push(t);
+  createTab(pane, t);
+  activate(pane, pane.node.tabs.length - 1);
+  save();
+  return t;
+}
+
+function newTerminal(cwd = workFolder(workspace)) {
+  addTab(targetPane(), { title: 'Shell', kind: 'terminal', command: '', cwd });
+}
+
+// Opens a file in an editor tab: the target pane's editor if it has one, else any editor,
+// else a new editor tab in the target pane.
+async function openInEditor(file) {
+  const pane = targetPane();
+  const editors = [...tabs.values()].filter((r) => r.editor);
+  let r = editors.find((x) => x.pane === pane) || editors[0];
+  if (!r) {
+    const t = addTab(pane, { title: 'Editor', kind: 'editor', root: explorer ? explorer.tree.root : workFolder(workspace), files: [] });
+    r = tabs.get(t.id);
+  } else {
+    activate(r.pane, r.pane.node.tabs.indexOf(r.tab));
+  }
+  await r.editor.open(file);
+}
+
+function renderTabs(pane) {
+  const { node } = pane;
+  pane.tabsEl.replaceChildren(...node.tabs.map((t, i) => {
+    const r = tabs.get(t.id);
+    const b = el('div', 'tab' + (i === node.active ? ' active' : '') + (r && r.exited ? ' exited' : ''));
+    b.title = (t.kind === 'browser' ? t.url : t.kind === 'editor' ? 'Files and code editor'
+      : `${t.command || 'shell'} in ${t.cwd || '~'}`) + '\nDouble-click to rename';
+    const label = el('span', 'label', t.title);
+    const close = el('button', 'x', '×');
+    close.title = 'Close tab';
+    b.append(el('span', 'icon', { browser: '◎', editor: '{}' }[t.kind] || '>_'), label, close);
+    b.addEventListener('click', () => { if (!justDragged) activate(pane, node.tabs.indexOf(t)); });
+    b.addEventListener('pointerdown', (e) => startTabDrag(pane, t, b, e));
+    b.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const run = tabs.get(t.id);
+      showMenu([
+        ['Show in picture-in-picture', () => run && Pip.showTab(run), { title: 'Keep an eye on this tab in the small box at the bottom right' }],
+        ['Rename', () => rename(pane, t, label)],
+        '-',
+        ['Close', () => closeTab(pane, t)],
+      ], e.clientX, e.clientY);
+    });
+    b.addEventListener('auxclick', (e) => { if (e.button === 1) closeTab(pane, t); });
+    label.addEventListener('dblclick', (e) => { e.stopPropagation(); rename(pane, t, label); });
+    close.addEventListener('click', (e) => { e.stopPropagation(); closeTab(pane, t); });
+    return b;
+  }));
+  node.tabs.forEach((t, i) => {
+    const r = tabs.get(t.id);
+    if (r) r.el.classList.toggle('shown', !!r.pip || i === node.active);
+  });
+  pane.body.querySelectorAll(':scope > .empty').forEach((e) => e.remove());
+  const shown = node.tabs[node.active] && tabs.get(node.tabs[node.active].id);
+  if (!node.tabs.length) pane.body.appendChild(el('div', 'empty', 'No tabs. Use + to open one.'));
+  else if (shown && shown.pip) pane.body.appendChild(Pip.paneNote(shown));
+}
+
+function activate(pane, i) {
+  if (i < 0 || i >= pane.node.tabs.length) return;
+  pane.node.active = i;
+  renderTabs(pane);
+  save();
+  requestAnimationFrame(() => {
+    fitActive(pane);
+    const r = tabs.get(pane.node.tabs[i].id);
+    if (r && r.pending) { r.pending = false; spawn(r); }
+    if (r && r.term) r.term.focus();
+  });
+}
+
+function rename(pane, t, label) {
+  const input = el('input');
+  input.value = t.title;
+  label.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true;
+    const v = input.value.trim();
+    if (keep && v) { t.title = v.slice(0, 40); save(); }
+    renderTabs(pane);
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+    e.stopPropagation();
+  });
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('click', (e) => e.stopPropagation());
+}
+
+function closeTab(pane, t) {
+  const r = tabs.get(t.id);
+  if (r && r.pip) Pip.closeIfTab(r);
+  if (t.kind === 'terminal' && r && !r.exited &&
+      !confirm(`Close "${t.title}"? Whatever runs in it will be stopped.`)) return;
+  if (t.kind === 'editor' && r && r.editor && r.editor.hasUnsaved() &&
+      !confirm(`"${t.title}" has files with unsaved changes. Close it anyway?`)) return;
+  if (r) {
+    if (r.term) { W.kill(t.id); r.term.dispose(); }
+    if (r.editor) r.editor.dispose();
+    r.el.remove();
+    tabs.delete(t.id);
+  }
+  const i = pane.node.tabs.indexOf(t);
+  pane.node.tabs.splice(i, 1);
+  if (pane.node.active >= pane.node.tabs.length) pane.node.active = Math.max(0, pane.node.tabs.length - 1);
+  if (!dropPaneIfEmpty(pane)) {
+    renderTabs(pane);
+    requestAnimationFrame(() => fitActive(pane));
+  }
+  save();
+}
+
+function showNewTabMenu(pane, anchor) {
+  const box = anchor.getBoundingClientRect();
+  showMenu(NEW_TAB_KINDS.map((k) => [k.label, () => {
+    const fields = { title: k.label === 'Claude Code' ? 'Claude' : k.label, kind: k.kind };
+    if (k.kind === 'terminal') Object.assign(fields, { command: k.command, cwd: workFolder(workspace) });
+    if (k.kind === 'browser') fields.url = k.url;
+    if (k.kind === 'editor') Object.assign(fields, { root: explorer ? explorer.tree.root : workFolder(workspace), files: [] });
+    addTab(pane, fields);
+  }]), box.left, box.bottom + 4);
+}
+
+function createTab(pane, t) {
+  const r = { tab: t, pane, el: el('div', 'tabbody') };
+  pane.body.appendChild(r.el);
+  tabs.set(t.id, r);
+  if (t.kind === 'browser') startBrowser(r);
+  else if (t.kind === 'editor') r.editor = new EditorTab(r.el, t, save);
+  else startTerminal(r);
+}
+
+// ---------- terminals ----------
+
+function startTerminal(r) {
+  const host = el('div', 'termhost');
+  r.el.appendChild(host);
+  const term = new Terminal({
+    fontFamily: FONT, fontSize: 13, lineHeight: 1.1, cursorBlink: true, scrollback: 20000,
+    theme: TERM_THEME, allowProposedApi: true, macOptionIsMeta: true,
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(host);
+  r.term = term;
+  r.fit = fit;
+
+  term.onData((d) => {
+    if (r.exited) { if (d === '\r') spawn(r); return; }
+    W.write(r.tab.id, d);
+  });
+
+  // Ctrl+C copies when text is selected (otherwise it interrupts, as usual).
+  // Ctrl+V / Cmd+V is left to the browser's own paste, which xterm turns into terminal input.
+  term.attachCustomKeyEventHandler((ev) => {
+    if (ev.type !== 'keydown') return true;
+    const mod = ev.ctrlKey || ev.metaKey;
+    const key = ev.key.toLowerCase();
+    if (mod && key === 'c' && term.hasSelection()) {
+      navigator.clipboard.writeText(term.getSelection());
+      term.clearSelection();
+      return false;
+    }
+    if (mod && !ev.shiftKey && !ev.altKey && key === 'v') return false;
+    return true;
+  });
+  // Right-click: copy the selection, or paste when nothing is selected.
+  host.addEventListener('contextmenu', async (e) => {
+    e.preventDefault();
+    if (term.hasSelection()) {
+      await navigator.clipboard.writeText(term.getSelection());
+      term.clearSelection();
+    } else {
+      const text = await navigator.clipboard.readText();
+      if (text) term.paste(text);
+    }
+  });
+
+  new ResizeObserver(() => fitTerm(r)).observe(host);
+  // A lazy tab (Qwen: a 36 GB model) starts only once it is shown, not with the window.
+  const active = r.pane.node.tabs[r.pane.node.active] === r.tab;
+  if (r.tab.lazy && !active) r.pending = true;
+  else spawn(r);
+}
+
+function fitTerm(r) {
+  if (!r.term || !r.el.classList.contains('shown')) return;
+  const d = r.fit.proposeDimensions();
+  if (!d || !Number.isFinite(d.cols) || !Number.isFinite(d.rows) || d.cols < 2 || d.rows < 2) return;
+  if (d.cols !== r.term.cols || d.rows !== r.term.rows) {
+    r.fit.fit();
+    W.resize(r.tab.id, r.term.cols, r.term.rows);
+  }
+}
+
+function fitActive(pane) {
+  const t = pane.node.tabs[pane.node.active];
+  const r = t && tabs.get(t.id);
+  if (r) fitTerm(r);
+}
+
+async function spawn(r) {
+  r.exited = false;
+  renderTabs(r.pane);
+  // Hidden tabs cannot measure themselves yet; they start at a guess and fit when first shown.
+  const d = r.el.classList.contains('shown') ? r.fit.proposeDimensions() : null;
+  const cols = d && Number.isFinite(d.cols) ? d.cols : 120;
+  const rows = d && Number.isFinite(d.rows) ? d.rows : 30;
+  r.term.resize(Math.max(2, cols), Math.max(2, rows));
+  const t = r.tab;
+  await W.spawn({ id: t.id, command: t.command, cwd: t.cwd, cols: r.term.cols, rows: r.term.rows, skipIfPort: t.skipIfPort });
+}
+
+W.onData((id, data) => {
+  const r = tabs.get(id);
+  if (r && r.term) r.term.write(data);
+});
+
+W.onExit((id, code) => {
+  const r = tabs.get(id);
+  if (!r || !r.term) return;
+  r.exited = true;
+  r.term.write(`\r\n\x1b[90m[exited with code ${code}. Press Enter to start it again.]\x1b[0m\r\n`);
+  renderTabs(r.pane);
+});
+
+// ---------- browser tabs ----------
+
+function startBrowser(r) {
+  const t = r.tab;
+  const nav = el('div', 'nav');
+  const view = el('div', 'viewhost');
+  const wv = document.createElement('webview');
+  const waiting = el('div', 'waiting');
+  waiting.hidden = true;
+  waiting.append(el('div', 'spinner'), el('div', null, ''));
+  const address = el('input');
+  address.value = t.url;
+  address.spellcheck = false;
+
+  nav.append(
+    iconButton('←', 'Back', () => wv.canGoBack() && wv.goBack()),
+    iconButton('→', 'Forward', () => wv.canGoForward() && wv.goForward()),
+    iconButton('⟳', 'Reload', () => wv.reload()),
+    address,
+    iconButton('↗', 'Open in your browser', () => W.openExternal(wv.getURL())),
+  );
+  view.append(wv, waiting);
+  r.el.append(nav, view);
+  r.webview = wv;
+
+  address.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    t.url = normaliseUrl(address.value);
+    address.value = t.url;
+    wv.loadURL(t.url);
+    save();
+  });
+  address.addEventListener('focus', () => address.select());
+
+  // A local server that is not up yet (it is starting in another tab) is retried every 2 s.
+  let failed = false;
+  let retry = null;
+  wv.addEventListener('did-start-loading', () => { failed = false; });
+  wv.addEventListener('did-fail-load', (e) => {
+    if (!e.isMainFrame || e.errorCode === -3) return; // -3: aborted by a newer navigation
+    failed = true;
+    waiting.lastChild.textContent = `Waiting for ${t.url} …`;
+    waiting.hidden = false;
+    clearTimeout(retry);
+    retry = setTimeout(() => wv.loadURL(t.url), 2000);
+  });
+  wv.addEventListener('did-stop-loading', () => { if (!failed) waiting.hidden = true; });
+  wv.addEventListener('did-navigate', (e) => {
+    if (failed || !/^https?:|^about:/.test(e.url)) return;
+    t.url = e.url;
+    if (document.activeElement !== address) address.value = e.url;
+    save();
+  });
+  wv.addEventListener('did-navigate-in-page', (e) => {
+    if (!e.isMainFrame) return;
+    t.url = e.url;
+    if (document.activeElement !== address) address.value = e.url;
+    save();
+  });
+  wv.src = t.url;
+}
+
+// ---------- start ----------
+
+async function resetLayout() {
+  if (!confirm('Put the default layout back? Every terminal restarts.')) return;
+  await W.reset();
+  W.reload();
+}
+
+// ---------- projects: the bird's File menu ----------
+
+function folderName(p) {
+  return p.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+}
+
+// Re-opens the workspace in one folder: same layout, every terminal restarts there.
+async function switchProject(folder) {
+  const unsaved = [...tabs.values()].some((r) => r.editor && r.editor.hasUnsaved());
+  const name = folder === ALL_PROJECTS ? 'all projects (~/Projects)' : folderName(folder);
+  if (!confirm(`Re-open the workspace in ${name}? Every terminal restarts there` +
+      (unsaved ? ', and unsaved editor changes are lost.' : '.'))) return;
+  openProject(workspace, folder);
+  clearTimeout(saveTimer);
+  await W.saveNow(workspace);
+  W.reload();
+}
+
+async function pickProject() {
+  const folder = await W.files.pickFolder(workspace.project || ALL_PROJECTS);
+  if (folder) switchProject(folder);
+}
+
+function showBirdMenu() {
+  const bird = document.getElementById('birdmenu');
+  const box = bird.getBoundingClientRect();
+  const recent = (workspace.recentProjects || []).map((p) =>
+    [folderName(p), () => switchProject(p), { title: p, current: p === workspace.project }]);
+  bird.classList.add('open');
+  showMenu([
+    ['Open project folder…', pickProject, { title: 'Pick a folder; the workspace re-opens in it' }],
+    ['All projects (~/Projects)', () => switchProject(ALL_PROJECTS), { current: !workspace.project }],
+    ...(recent.length ? ['-', ['Recent projects'], ...recent] : []),
+    '-',
+    ['New terminal', () => newTerminal(), { key: 'Ctrl+Shift+T' }],
+    ['Files', () => explorer.toggle(), { key: 'Ctrl+Shift+E' }],
+    ['Picture-in-picture…', () => Pip.open(), { key: 'Ctrl+Shift+P' }],
+    ['Reset layout…', resetLayout],
+    '-',
+    ['Quit', () => W.quit()],
+  ], box.left, box.bottom + 4, () => bird.classList.remove('open'));
+}
+
+function renderProject() {
+  const pill = document.getElementById('project');
+  const p = workspace.project;
+  pill.hidden = !p;
+  pill.textContent = p ? folderName(p) : '';
+  pill.title = p || '';
+  document.title = p ? `${folderName(p)} - REKIH` : 'REKIH';
+}
+
+// Shortcuts that work everywhere, even while a terminal has the keyboard (capture phase runs first).
+function onShortcut(e) {
+  const mod = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey;
+  if (!mod) return;
+  const key = e.key.toLowerCase();
+  if (key === 't') newTerminal();
+  else if (key === 'e') explorer.toggle();
+  else if (key === 'p') Pip.toggle();
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+async function start() {
+  await W.resetTerminals();
+  workspace = await W.load();
+  ensureIds(workspace.root);
+  renderLayout();
+  explorer = new Explorer({
+    state: workspace.explorer,
+    save,
+    openInEditor,
+    openTerminal: (folder) => newTerminal(folder),
+  });
+  renderProject();
+  document.getElementById('reset').addEventListener('click', resetLayout);
+  document.getElementById('birdmenu').addEventListener('click', showBirdMenu);
+  document.getElementById('files').addEventListener('click', () => explorer.toggle());
+  document.getElementById('newterm').addEventListener('click', () => newTerminal());
+  document.getElementById('pipbtn').addEventListener('click', () => Pip.toggle());
+  Pip.init();
+  window.addEventListener('keydown', onShortcut, true);
+  // The drawer pushes the panes over when pinned; terminals refit to the new width.
+  new ResizeObserver(() => { for (const r of tabs.values()) fitTerm(r); }).observe(document.getElementById('workspace'));
+  W.onReset(resetLayout);
+  save();
+  // Focus the first visible terminal so you can type straight away.
+  const first = [...tabs.values()].find((r) => r.term && r.el.classList.contains('shown'));
+  if (first) first.term.focus();
+}
+
+start();

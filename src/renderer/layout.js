@@ -146,6 +146,19 @@
   const QWEN_COMMAND = 'qwen';
   const QWEN_CHAT_COMMAND = 'ollama run qwen4-workspace';
   const OLD_QWEN_COMMANDS = ['ollama run qwen4', QWEN_CHAT_COMMAND, 'codex --oss --local-provider ollama -m qwen4-workspace:latest'];
+  // The local model the Qwen tabs use: any Ollama model, set from the bird menu (Local AI model…).
+  const DEFAULT_LOCAL_MODEL = 'qwen4-workspace';
+  const DEFAULT_OLLAMA_HOST = 'http://127.0.0.1:11434';
+  // Model names go into a command line, so only the characters Ollama names use are allowed
+  // ("llama3.2", "qwen4:35b-a3b", "hf.co/user/model:Q4_K_M"). Anything else gives the default.
+  function safeModel(name) {
+    const n = String(name || '').trim();
+    return /^[A-Za-z0-9][\w.\-:/]{0,127}$/.test(n) ? n : DEFAULT_LOCAL_MODEL;
+  }
+  function safeHost(url) {
+    const u = String(url || '').trim().replace(/\/+$/, '');
+    return /^https?:\/\/[\w.\-]+(:\d{1,5})?$/.test(u) ? u : DEFAULT_OLLAMA_HOST;
+  }
   const ALL_PROJECTS = '~/Projects';
   const MAX_RECENT = 8;
 
@@ -181,6 +194,7 @@
 
   const api = {
     resizePair, normaliseUrl, findParent, splitPane, removePane, openProject, workFolder, dropZone, moveTab, findSource, clampPip,
+    safeModel, safeHost, DEFAULT_LOCAL_MODEL, DEFAULT_OLLAMA_HOST,
     MIN_SHARE, HOME_URL, QWEN_COMMAND, QWEN_CHAT_COMMAND, OLD_QWEN_COMMANDS, ALL_PROJECTS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -10,7 +10,8 @@ window.addEventListener('error', (e) => window.__errors.push(String(e.message)))
 window.addEventListener('unhandledrejection', (e) => window.__errors.push(String(e.reason && e.reason.stack || e.reason)));
 
 const W = window.ws;
-const { resizePair, normaliseUrl, splitPane, removePane, dropZone, moveTab, openProject, workFolder, HOME_URL, QWEN_COMMAND, QWEN_CHAT_COMMAND, ALL_PROJECTS } = window.Layout;
+const { resizePair, normaliseUrl, splitPane, removePane, dropZone, moveTab, openProject, workFolder, HOME_URL, QWEN_COMMAND, QWEN_CHAT_COMMAND, ALL_PROJECTS,
+  safeModel, safeHost, DEFAULT_OLLAMA_HOST } = window.Layout;
 const tabs = new Map(); // tab id -> runtime { tab, pane, el, term?, fit?, webview?, editor?, exited? }
 const paneOf = new WeakMap(); // pane node -> pane runtime { node, root, tabsEl, body }
 let workspace = null;
@@ -525,7 +526,10 @@ async function spawn(r) {
   const rows = d && Number.isFinite(d.rows) ? d.rows : 30;
   r.term.resize(Math.max(2, cols), Math.max(2, rows));
   const t = r.tab;
-  await W.spawn({ id: t.id, command: t.command, cwd: t.cwd, cols: r.term.cols, rows: r.term.rows, skipIfPort: t.skipIfPort });
+  await W.spawn({
+    id: t.id, command: t.command, cwd: t.cwd, cols: r.term.cols, rows: r.term.rows, skipIfPort: t.skipIfPort,
+    model: workspace.localModel, host: workspace.ollamaHost,
+  });
 }
 
 W.onData((id, data) => {
@@ -648,10 +652,76 @@ function showBirdMenu() {
     ['New terminal', () => newTerminal(), { key: 'Ctrl+Shift+T' }],
     ['Files', () => explorer.toggle(), { key: 'Ctrl+Shift+E' }],
     ['Picture-in-picture…', () => Pip.open(), { key: 'Ctrl+Shift+P' }],
+    ['Local AI model…', showModelDialog, { title: `Which Ollama model the Qwen tabs use (now: ${safeModel(workspace.localModel)})` }],
     ['Reset layout…', resetLayout],
     '-',
     ['Quit', () => W.quit()],
   ], box.left, box.bottom + 4, () => bird.classList.remove('open'));
+}
+
+// ---------- the local model (Qwen tabs) ----------
+// Any Ollama model: pick one the server has, or type a name. Optionally another Ollama server.
+
+async function showModelDialog() {
+  const sheet = el('div', 'pip-picker');
+  const panel = el('div', 'pip-panel model-panel');
+  const head = el('div', 'pip-panel-head', 'Local AI model');
+  head.appendChild(iconButton('×', 'Cancel', () => sheet.remove()));
+  const body = el('div', 'pip-panel-body model-body');
+  const intro = el('p', '', 'The Qwen tabs can run any model from Ollama. Pick one you have, or type the name of another ' +
+    '(for example llama3.2 or qwen3:8b; get new ones with "ollama pull <name>").');
+  const list = el('div', 'model-list', 'Asking Ollama which models it has…');
+  const name = el('input');
+  name.placeholder = 'Model name';
+  name.value = safeModel(workspace.localModel);
+  const host = el('input');
+  host.placeholder = DEFAULT_OLLAMA_HOST;
+  host.value = workspace.ollamaHost || '';
+  const err = el('div', 'model-error');
+  const useBtn = el('button', 'ghost', 'Use this model');
+  const row = (label, input) => { const d = el('label', 'model-row'); d.append(el('span', '', label), input); return d; };
+  body.append(intro, list, row('Model', name), row('Ollama server (leave empty for this PC)', host), err, useBtn);
+  panel.append(head, body);
+  sheet.appendChild(panel);
+  sheet.addEventListener('pointerdown', (e) => { if (e.target === sheet) sheet.remove(); });
+  sheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') sheet.remove(); });
+  document.body.appendChild(sheet);
+  name.focus();
+  name.select();
+
+  const load = async () => {
+    const r = await W.ollamaModels(host.value);
+    list.replaceChildren();
+    if (r.error) { list.textContent = `Could not list models: ${r.error}. You can still type a name.`; return; }
+    if (!r.models.length) { list.textContent = 'Ollama has no models yet. Download one with "ollama pull <name>".'; return; }
+    for (const m of r.models) {
+      // "name" and "name:latest" are the same model to Ollama.
+      const same = (a, b) => a.replace(/:latest$/, '') === b.replace(/:latest$/, '');
+      const b = el('button', 'model-chip' + (same(m, name.value) ? ' current' : ''), m);
+      b.addEventListener('click', () => {
+        name.value = m;
+        list.querySelectorAll('.model-chip').forEach((x) => x.classList.toggle('current', x === b));
+      });
+      list.appendChild(b);
+    }
+  };
+  host.addEventListener('change', load);
+  load();
+
+  const apply = () => {
+    const m = name.value.trim();
+    if (safeModel(m) !== m) { err.textContent = 'That is not a model name Ollama would use (letters, numbers, . - : / only).'; return; }
+    const h = host.value.trim();
+    if (h && safeHost(h) !== h.replace(/\/+$/, '')) { err.textContent = 'The server should look like http://192.168.1.20:11434'; return; }
+    workspace.localModel = m;
+    workspace.ollamaHost = h ? safeHost(h) : '';
+    save();
+    sheet.remove();
+    const running = [...tabs.values()].filter((r) => r.term && !r.exited && (r.tab.command === QWEN_COMMAND || r.tab.command === QWEN_CHAT_COMMAND));
+    if (running.length && confirm(`Restart the open Qwen tab${running.length > 1 ? 's' : ''} with ${m} now?`)) running.forEach(spawn);
+  };
+  useBtn.addEventListener('click', apply);
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
 }
 
 function renderProject() {

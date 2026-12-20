@@ -8,6 +8,7 @@ const pty = require('@lydell/node-pty');
 const {
   defaultWorkspace, isWorkspace, migrateWorkspace, resolveCwd, expandHome, sortEntries, looksBinary, shellFor, commandLine,
 } = require('./core');
+const { safeModel, safeHost } = require('./renderer/layout');
 
 // Windows shows .ico best in the taskbar; macOS and Linux take the PNG.
 const ICON = path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
@@ -77,7 +78,10 @@ ipcMain.handle('pty:spawn', async (e, o) => {
   }
   const where = resolveCwd(o.cwd);
   if (where.note) notes.push(where.note);
-  const { file, args } = shellFor(commandLine(command));
+  // The local model and its server, as chosen in the app (checked: they end up in a command line).
+  const model = safeModel(o.model);
+  const host = safeHost(o.host);
+  const { file, args } = shellFor(commandLine(command, process.platform, process.execPath, path.join(__dirname, '..'), model));
 
   const send = (...a) => { if (!e.sender.isDestroyed()) e.sender.send(...a); };
   for (const n of notes) send('pty:data', o.id, `\x1b[33m${n}\x1b[0m\r\n`);
@@ -89,7 +93,7 @@ ipcMain.handle('pty:spawn', async (e, o) => {
       cols: Math.max(2, o.cols | 0),
       rows: Math.max(2, o.rows | 0),
       cwd: where.cwd,
-      env: { ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'rekih' },
+      env: { ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'rekih', QWEN_MODEL: model, OLLAMA_HOST: host },
     });
   } catch (err) {
     send('pty:data', o.id, `\x1b[31mCould not start ${file}: ${err.message}\x1b[0m\r\n`);
@@ -175,6 +179,18 @@ ipcMain.handle('fs:expand', (_e, p) => expandHome(p));
 ipcMain.handle('fs:pickFolder', async (_e, start) => {
   const r = await dialog.showOpenDialog(win, { defaultPath: expandHome(start), properties: ['openDirectory'] });
   return r.canceled ? null : r.filePaths[0];
+});
+
+// The models an Ollama server has, for the Local AI model dialog. { models: [names] } or { error }.
+ipcMain.handle('ollama:models', async (_e, host) => {
+  try {
+    const res = await fetch(safeHost(host) + '/api/tags', { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return { error: `the server answered ${res.status}` };
+    const data = await res.json();
+    return { models: (data.models || []).map((m) => m.name).filter(Boolean).sort() };
+  } catch (err) {
+    return { error: err.name === 'TimeoutError' ? 'no answer (is Ollama running?)' : err.message };
+  }
 });
 
 // Picture-in-picture: the windows and screens that can be shown (not this app's own window), with

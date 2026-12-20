@@ -4,7 +4,9 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 
-const { HOME_URL, QWEN_COMMAND, QWEN_CHAT_COMMAND, OLD_QWEN_COMMANDS } = require('./renderer/layout');
+const {
+  HOME_URL, QWEN_COMMAND, QWEN_CHAT_COMMAND, OLD_QWEN_COMMANDS, DEFAULT_LOCAL_MODEL, safeModel,
+} = require('./renderer/layout');
 
 // The layout from the Claude desktop view the workspace was modelled on:
 //
@@ -134,7 +136,9 @@ function shellFor(command, platform = process.platform, env = process.env) {
 // - Windows: Node from the PATH. electron.exe is a windowed program there, so PowerShell does not
 //   wait for it and its console output never shows (seen on 2026-12-20).
 // In a packaged app the script is unpacked next to app.asar (build.asarUnpack), where Node can read it.
-function commandLine(command, platform = process.platform, execPath = process.execPath, appDir = path.join(__dirname, '..')) {
+// `model` (checked by safeModel) is the local model chosen in the app; the plain chat runs it too.
+function commandLine(command, platform = process.platform, execPath = process.execPath, appDir = path.join(__dirname, '..'), model = DEFAULT_LOCAL_MODEL) {
+  if (command === QWEN_CHAT_COMMAND) return `ollama run ${safeModel(model)}`;
   if (command !== QWEN_COMMAND) return command;
   const script = path.join(appDir.replace(/app\.asar$/, 'app.asar.unpacked'), 'src', 'qwen', 'agent.js');
   if (platform === 'win32') {

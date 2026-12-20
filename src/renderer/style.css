@@ -213,6 +213,26 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .pip-cap span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pip-icon { width: 16px; height: 16px; flex: none; }
 
+/* Local AI model dialog */
+.model-panel { width: min(560px, 92vw); }
+.model-body { display: flex; flex-direction: column; gap: 12px; color: var(--text); padding-top: 14px; }
+.model-body p { margin: 0; color: var(--dim); line-height: 1.45; }
+.model-list { display: flex; flex-wrap: wrap; gap: 6px; color: var(--dim); }
+.model-chip {
+  border: 1px solid var(--line); background: var(--bar); color: var(--text); border-radius: 14px;
+  padding: 3px 10px; cursor: pointer; font: inherit; font-size: 12px;
+}
+.model-chip:hover { border-color: var(--dim); }
+.model-chip.current { border-color: var(--accent); color: var(--accent); }
+.model-row { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
+.model-row input {
+  height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
+}
+.model-row input:focus { outline: none; border-color: var(--accent); }
+.model-error { color: var(--danger); font-size: 12px; min-height: 1em; }
+.model-body > button { align-self: flex-end; }
+
 /* Panes */
 .pane {
   display: flex; flex-direction: column; background: var(--panel);

@@ -56,7 +56,7 @@ if (has('ollama')) {
     if (r.status === 0) ok('qwen4-workspace created (Qwen with a 32k context)');
     else warn('Could not create qwen4-workspace; see the message above.');
   } else {
-    warn('The Qwen model is not downloaded. It is 36 GB; to get it: ollama pull qwen4:35b-a3b, then npm run setup again.');
+    warn('qwen4:35b-a3b (36 GB) is not downloaded. Any Ollama model works instead: pull one (e.g. ollama pull llama3.2) and pick it in REKIH under bird menu → Local AI model…');
   }
 } else {
   warn('Skipped: Ollama is not installed. Everything else works without it.');

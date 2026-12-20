@@ -114,4 +114,28 @@ function run(cwd, name, args) {
   throw new Error(`There is no tool called ${name}.`);
 }
 
-module.exports = { SCHEMAS, run, inside, listDir, readFile, search, describeWrite, writeFile };
+// How to talk to a model, from Ollama's /api/show answer. Any model can be chosen in the app, so:
+// - thinking and tools are sent only if the model has them (Ollama refuses the request otherwise);
+// - if the model sets no context size, ask for up to 32k: Ollama's own default can be as small as
+//   4096, which a thinking model fills before it answers (it then loses the question and never ends);
+// - if it sets no reply cap, cap replies at 16k tokens so a runaway answer stops.
+function modelSettings(info) {
+  const caps = Array.isArray(info && info.capabilities) ? info.capabilities : null;
+  const params = String((info && info.parameters) || '');
+  const ctxParam = /(^|\n)\s*num_ctx\s+(\d+)/.exec(params);
+  const maxKey = Object.keys((info && info.model_info) || {}).find((k) => k.endsWith('.context_length'));
+  const max = maxKey ? Number(info.model_info[maxKey]) : 0;
+  const options = {};
+  let context;
+  if (ctxParam) context = Number(ctxParam[2]);
+  else { context = Math.min(32768, max || 32768); options.num_ctx = context; }
+  if (!/(^|\n)\s*num_predict\s+/.test(params)) options.num_predict = 16384;
+  return {
+    context,
+    options,
+    thinking: caps ? caps.includes('thinking') : false,
+    tools: caps ? caps.includes('tools') : true,
+  };
+}
+
+module.exports = { modelSettings, SCHEMAS, run, inside, listDir, readFile, search, describeWrite, writeFile };

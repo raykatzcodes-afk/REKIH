@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('ws', {
   },
   openExternal: (url) => ipcRenderer.send('open:external', url),
   pipSources: () => ipcRenderer.invoke('pip:sources'),
+  ollamaModels: (host) => ipcRenderer.invoke('ollama:models', host),
   onData: (cb) => ipcRenderer.on('pty:data', (_e, id, data) => cb(id, data)),
   onExit: (cb) => ipcRenderer.on('pty:exit', (_e, id, code) => cb(id, code)),
   onReset: (cb) => ipcRenderer.on('ui:reset', () => cb()),

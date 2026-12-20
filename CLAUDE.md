@@ -19,8 +19,9 @@ does before running it, and ask before installing anything system-wide.
    are installed (Claude Code, Codex, Ollama), prepares the Qwen model if Ollama has it, creates
    `~/Projects` and puts a **REKIH** shortcut on the Desktop and in the Start menu or app menu.
    Read its output to the person in plain words. Missing tools are optional: offer to install Codex
-   (`npm install -g @openai/codex`) if they want it; Ollama and the 36 GB Qwen model only make sense
-   on a strong PC, so ask first.
+   (`npm install -g @openai/codex`) if they want it. The Qwen tab runs any Ollama model, chosen in
+   the app (bird menu → Local AI model…); the default qwen4:35b-a3b is 36 GB and needs a strong PC,
+   so ask first, and suggest a small model (e.g. `llama3.2`) for an ordinary computer.
 5. **Start it**: `npm start`, or the shortcut. Tell them: the bird at the top left is the menu, the
    folder icon shows files, `+` on any pane opens a new tab.
 

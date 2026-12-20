@@ -60,7 +60,7 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 |---|---|---|
 | Claude Code | Claude_Worker, Claude_Main1 | https://claude.com/claude-code |
 | Codex | ASTRATERM | `npm install -g @openai/codex` |
-| Ollama + Qwen (optional, needs a strong PC: about 36 GB of disk and a good GPU) | Qwen | https://ollama.com, then `ollama pull qwen4:35b-a3b` and `npm run setup` again |
+| Ollama + a model (optional) | Qwen | https://ollama.com, then any model, e.g. `ollama pull qwen4:35b-a3b` (36 GB, strong PC) or a small one like `ollama pull llama3.2`; choose it in REKIH under bird menu → Local AI model… |
 
 ## Use
 
@@ -78,6 +78,9 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   top-left corner to resize it.
 - **Qwen** is a small agent for a model running on your own PC through Ollama. It can read and
   search your files and asks before changing anything. `/new` starts over, `/help` lists commands.
+  **Any Ollama model works**: bird menu → **Local AI model…** lists the models you have (or type a
+  name, e.g. `llama3.2`), and can point at Ollama on another computer. Models that can't use tools
+  can still chat. The agent asks for a 32k context so thinking models don't lose the question.
 - **Terminals**: Ctrl+C copies selected text, Ctrl+V pastes, right-click copies or pastes. When a
   program exits, press Enter to start it again.
 - **Shortcuts**: Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+P picture-in-picture.

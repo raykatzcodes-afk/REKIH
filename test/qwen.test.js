@@ -35,6 +35,27 @@ test('Qwen tools never reach outside the working folder', () => {
   assert.throws(() => T.run(dir, 'write_file', { path: 'x', content: 'y' }), /no tool called write_file/, 'writing only through the asking path');
 });
 
+test('any model can be chosen: names are checked, and the agent adapts to what the model can do', () => {
+  const { safeModel, safeHost, DEFAULT_LOCAL_MODEL } = require('../src/renderer/layout');
+  for (const ok of ['llama3.2', 'qwen4:35b-a3b', 'hf.co/someone/model:Q4_K_M', 'qwen4-workspace']) assert.strictEqual(safeModel(ok), ok);
+  for (const bad of ['', 'x; rm -rf ~', 'a b', '$(calc)', '-flag', 'a&b']) assert.strictEqual(safeModel(bad), DEFAULT_LOCAL_MODEL, bad);
+  assert.strictEqual(safeHost('http://192.168.1.20:11434/'), 'http://192.168.1.20:11434');
+  assert.strictEqual(safeHost('http://x;calc'), 'http://127.0.0.1:11434');
+  // The chat tab runs the chosen model; a bad name never reaches the command line.
+  assert.strictEqual(commandLine('ollama run qwen4-workspace', 'win32', 'x', 'y', 'llama3.2'), 'ollama run llama3.2');
+  assert.strictEqual(commandLine('ollama run qwen4-workspace', 'win32', 'x', 'y', 'a; calc'), `ollama run ${DEFAULT_LOCAL_MODEL}`);
+
+  // Our Modelfile model: its own context, thinking and tools.
+  let s = T.modelSettings({ capabilities: ['completion', 'tools', 'thinking'], parameters: 'num_ctx 32768\nnum_predict 16384', model_info: { 'x.context_length': 1048576 } });
+  assert.deepStrictEqual(s, { context: 32768, options: {}, thinking: true, tools: true });
+  // A plain model with a huge maximum: asks for 32k (not Ollama's small default) and caps replies.
+  s = T.modelSettings({ capabilities: ['completion', 'tools'], parameters: 'temperature 1', model_info: { 'llama.context_length': 131072 } });
+  assert.deepStrictEqual(s, { context: 32768, options: { num_ctx: 32768, num_predict: 16384 }, thinking: false, tools: true });
+  // A small model: no tools, an 8k maximum.
+  s = T.modelSettings({ capabilities: ['completion'], model_info: { 'gemma.context_length': 8192 } });
+  assert.deepStrictEqual(s, { context: 8192, options: { num_ctx: 8192, num_predict: 16384 }, thinking: false, tools: false });
+});
+
 test('the qwen command runs the app\'s agent: Node on Windows, the app\'s Electron elsewhere', () => {
   // On Windows electron.exe is a windowed program: PowerShell does not wait for it and shows no output.
   const win = commandLine('qwen', 'win32', 'C:\\Apps\\REKIH\\electron.exe', 'C:\\Apps\\app');

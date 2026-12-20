@@ -1,5 +1,6 @@
-// Qwen, the local agent: chats with the qwen4-workspace model through Ollama's API and gives it
-// tools for the folder it runs in (list, read, search; write and run only after you say yes).
+// The local agent of the Qwen tabs: chats with a model through Ollama's API (qwen4-workspace unless
+// another is chosen in the app: QWEN_MODEL, OLLAMA_HOST) and gives it tools for the folder it runs
+// in (list, read, search; write and run only after you say yes).
 // No packages: plain Node (core.commandLine says which Node runs it on each system).
 'use strict';
 const readline = require('readline');
@@ -19,19 +20,23 @@ const c = {
 let think = process.env.QWEN_THINK || 'high';
 let messages = [];
 let contextSize = 32768;
+let model = { context: 32768, options: {}, thinking: true, tools: true }; // from /api/show at start
 let used = 0;
 let busy = null; // AbortController of the running request
 
 function systemPrompt() {
   const now = new Date();
   return [
-    'You are Qwen, a coding assistant running locally on the user\'s own computer through Ollama.',
+    `You are a coding assistant (the model ${MODEL}) running locally on the user's own computer through Ollama.`,
     `Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, local time ${now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`,
     `Operating system: ${process.platform === 'win32' ? 'Windows (commands run in PowerShell)' : process.platform === 'darwin' ? 'macOS' : 'Linux'}.`,
     `Working folder: ${CWD}. Paths are relative to it.`,
-    'You can see the user\'s files with your tools: list_dir, read_file, search. Use them; never ask the',
-    'user to paste a file you can read yourself. write_file and run_command ask the user first.',
-    'Read before you edit, keep edits small, and say plainly what you changed. Be brief.',
+    ...(model.tools ? [
+      'You can see the user\'s files with your tools: list_dir, read_file, search. Use them; never ask the',
+      'user to paste a file you can read yourself. write_file and run_command ask the user first.',
+      'Read before you edit, keep edits small, and say plainly what you changed.',
+    ] : ['You cannot see files here; the user pastes what you need.']),
+    'Be brief.',
   ].join('\n');
 }
 
@@ -59,9 +64,10 @@ async function* lines(res) {
 // One model turn, streamed: thinking in grey, the answer in normal text. Returns the message.
 async function turn() {
   busy = new AbortController();
-  const res = await api('/api/chat', {
-    model: MODEL, messages, tools: T.SCHEMAS, stream: true, think: think === 'off' ? false : think,
-  }, busy.signal);
+  const body = { model: MODEL, messages, stream: true, options: model.options };
+  if (model.tools) body.tools = T.SCHEMAS;
+  if (model.thinking) body.think = think === 'off' ? false : think;
+  const res = await api('/api/chat', body, busy.signal);
   const msg = { role: 'assistant', content: '', thinking: '', tool_calls: [] };
   let state = null; // 'think' | 'say'
   for await (const part of lines(res)) {
@@ -153,18 +159,33 @@ const HELP = `${c.bold('Commands')}
   /exit           quit (Ctrl+C stops a running answer; twice at the prompt quits)`;
 
 async function main() {
+  let ready = false;
   try {
     const res = await api('/api/show', { model: MODEL });
-    const info = await res.json();
-    const p = /num_ctx\s+(\d+)/.exec(info.parameters || '');
-    if (p) contextSize = Number(p[1]);
+    model = T.modelSettings(await res.json());
+    contextSize = model.context;
+    ready = true;
   } catch (err) {
-    console.log(c.red(`Cannot reach the model ${MODEL} at ${HOST}: ${err.message}`));
-    console.log(c.dim('Is Ollama running? On a new machine: ollama create qwen4-workspace -f tools/qwen.Modelfile'));
+    console.log(c.red(`The model "${MODEL}" is not available at ${HOST}.`));
+    if (/ 404/.test(err.message)) {
+      try {
+        const tags = await (await fetch(HOST + '/api/tags')).json();
+        const names = (tags.models || []).map((m) => m.name);
+        console.log(names.length ? c.dim(`Models Ollama has: ${names.join(', ')}`) : c.dim('Ollama has no models yet: ollama pull <name>'));
+      } catch { /* listed nothing */ }
+    } else {
+      console.log(c.dim(`(${err.message}) Is Ollama running? Get it from https://ollama.com`));
+    }
+    console.log(c.dim('Choose the model in REKIH: the bird menu (top left) → Local AI model…'));
   }
-  console.log(`${c.green(c.bold('Qwen'))} ${c.dim(`· ${MODEL} on this PC · ${Math.round(contextSize / 1024)}k context · thinking ${think}`)}`);
+  const where = /127\.0\.0\.1|localhost/.test(HOST) ? 'on this PC' : `at ${HOST}`;
+  const extras = [`${Math.round(contextSize / 1024)}k context`];
+  if (model.thinking) extras.push(`thinking ${think}`);
+  console.log(`${c.green(c.bold('Qwen'))} ${c.dim(`· ${MODEL} ${where} · ${extras.join(' · ')}`)}`);
   console.log(c.dim(`Folder: ${CWD}`));
-  console.log(c.dim('It can read, list and search files here; it asks before writing a file or running a command. /help for commands.'));
+  if (!ready) { /* the messages above say what to do */ }
+  else if (model.tools) console.log(c.dim('It can read, list and search files here; it asks before writing a file or running a command. /help for commands.'));
+  else console.log(c.yellow('This model cannot use tools, so it can only chat: it cannot see your files. /help for commands.'));
   newSession();
   await loop();
 }
@@ -207,6 +228,7 @@ async function loop() {
     if (text === '/new') { newSession(); console.log(c.dim('Fresh conversation.')); continue; }
     if (text.startsWith('/think')) {
       const level = text.split(/\s+/)[1];
+      if (!model.thinking) { console.log(c.dim(`${MODEL} has no thinking setting.`)); continue; }
       if (['off', 'low', 'high', 'xhigh'].includes(level)) think = level;
       console.log(c.dim(`Thinking: ${think}`));
       continue;

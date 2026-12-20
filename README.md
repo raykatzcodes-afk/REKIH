@@ -1,4 +1,4 @@
-# REKIH: REKTEK IDE & Harness
+# REKIH: REKTEK AI IDE & Harness
 
 One window for your AI coding tools: Claude Code, Codex, a local Qwen agent, a web browser, a file
 browser and a code editor, side by side in a layout that stays the way you leave it.

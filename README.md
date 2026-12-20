@@ -86,6 +86,15 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 - **Shortcuts**: Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+P picture-in-picture.
 - Your layout is saved automatically. **Reset layout** brings back the default.
 
+## Where it's going
+
+The long-term goal of REKIH is **secure multi-server AI cluster routing in a single environment**:
+one window that sends work to AI models across several machines (your own PCs, servers, hosted
+models), picks the right one for each job, and keeps the connections between them locked down.
+
+Today's first steps toward that: local models through Ollama, and pointing the Qwen tab at Ollama on
+another computer (bird menu → Local AI model…).
+
 ## Develop
 
 - `npm start` runs it, `npm test` runs the unit tests, `npm run dist` builds the installer for the

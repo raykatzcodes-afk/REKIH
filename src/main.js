@@ -9,12 +9,28 @@ const {
   defaultWorkspace, isWorkspace, migrateWorkspace, resolveCwd, expandHome, sortEntries, looksBinary, shellFor, commandLine,
 } = require('./core');
 const { safeModel, safeHost } = require('./renderer/layout');
+const { startOverseer } = require('./overseer/capture');
+const { createLogger } = require('./logger');
+
+// The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
+// outside the app archive (asarUnpack), where a plain Node can run it.
+const BIN_DIR = path.join(__dirname, '..', 'bin').replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
+
+function terminalEnv(model, host) {
+  const env = { ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'rekih', QWEN_MODEL: model, OLLAMA_HOST: host, REKIH_ELECTRON: process.execPath };
+  // Windows spells it Path; adding a second PATH key would leave the shell to pick one.
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  env[key] = BIN_DIR + path.delimiter + (env[key] || '');
+  return env;
+}
 
 // Windows shows .ico best in the taskbar; macOS and Linux take the PNG.
 const ICON = path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 const MAX_OPEN_BYTES = 5 * 1024 * 1024; // the editor and the preview refuse bigger files
 const terms = new Map(); // tab id -> pty
 let win = null;
+let overseer = null;
+let logger = null; // session logging (src/logger.js), set up when the app is ready
 
 const stateFile = () => path.join(app.getPath('userData'), 'workspace.json');
 
@@ -93,7 +109,7 @@ ipcMain.handle('pty:spawn', async (e, o) => {
       cols: Math.max(2, o.cols | 0),
       rows: Math.max(2, o.rows | 0),
       cwd: where.cwd,
-      env: { ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'rekih', QWEN_MODEL: model, OLLAMA_HOST: host },
+      env: terminalEnv(model, host),
     });
   } catch (err) {
     send('pty:data', o.id, `\x1b[31mCould not start ${file}: ${err.message}\x1b[0m\r\n`);
@@ -209,6 +225,28 @@ ipcMain.handle('pip:sources', async () => {
   }));
 });
 
+// ---------- session logging (bird menu > Logging) ----------
+
+const logState = () => (logger ? logger.state() : { enabled: false, dir: '', file: null });
+ipcMain.handle('log:state', () => logState());
+ipcMain.handle('log:enable', (_e, on) => (logger ? logger.setEnabled(!!on) : logState()));
+ipcMain.handle('log:pickDir', async () => {
+  if (!logger) return logState();
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Folder for REKIH logs', defaultPath: logger.dir(), properties: ['openDirectory', 'createDirectory'],
+  });
+  return r.canceled ? logState() : logger.setDir(r.filePaths[0]);
+});
+// Opens the log folder in Explorer (Finder, the file manager on Linux). '' on success, else why not.
+ipcMain.handle('log:open', async () => {
+  if (!logger) return 'Logging is not ready yet.';
+  const dir = logger.dir();
+  try { fs.mkdirSync(dir, { recursive: true }); } catch { /* openPath says what went wrong */ }
+  return shell.openPath(dir);
+});
+ipcMain.on('log:lines', (_e, batch) => { if (logger) logger.lines(batch); });
+ipcMain.on('log:event', (_e, text) => { if (logger) logger.event(String(text).slice(0, 2000)); });
+
 ipcMain.on('open:external', (_e, url) => {
   if (/^https?:\/\//i.test(url)) shell.openExternal(url);
 });
@@ -236,8 +274,15 @@ function createWindow() {
   });
   // Not 'did-start-loading' for killing old terminals: it also fires when a browser tab loads,
   // which killed every terminal right after start. The page asks for it instead (pty:reset).
-  win.webContents.on('render-process-gone', killAll);
+  win.webContents.on('render-process-gone', (_e, d) => {
+    killAll();
+    if (logger) logger.event(`The window's page stopped (${d && d.reason}); its terminals were closed.`);
+  });
   win.webContents.on('will-navigate', (ev) => ev.preventDefault());
+  // A reloaded page (Reset layout, switching projects) asks again whether the overseer watches.
+  win.webContents.on('did-finish-load', () => {
+    if (overseer && overseer.isWatching()) win.webContents.send('overseer:watching', true);
+  });
   win.on('closed', () => { killAll(); win = null; });
 
   // Debugging: AIWS_DEBUG=1 prints the page's console; AIWS_SCREENSHOT=<file.png> saves a
@@ -350,9 +395,22 @@ function adoptOldLayout() {
   if (process.platform === 'win32') app.setAppUserModelId('com.rektek.rekih');
   app.whenReady().then(() => {
     adoptOldLayout();
+    logger = createLogger({
+      dataDir: app.getPath('userData'),
+      defaultDir: path.join(app.getPath('documents'), 'REKIH Logs'),
+      header: [`Version   REKIH ${app.getVersion()} on ${process.platform}`],
+      onChange: (st) => { if (win && !win.isDestroyed()) win.webContents.send('log:state', st); },
+    });
+    logger.start();
     buildMenu();
     createWindow();
+    // The overseer: screenshots and tab text, only while `rekih client` runs (see src/overseer).
+    overseer = startOverseer(path.join(app.getPath('userData'), 'overseer'), () => win, (on) => {
+      if (win && !win.isDestroyed()) win.webContents.send('overseer:watching', on);
+      logger.event(on ? 'The overseer (rekih client) started watching.' : 'The overseer stopped watching.');
+    });
     app.on('activate', () => { if (!win) createWindow(); });
   });
   app.on('window-all-closed', () => { killAll(); app.quit(); });
+  app.on('will-quit', () => { if (logger) logger.stop(); });
 }

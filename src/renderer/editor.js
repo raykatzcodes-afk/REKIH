@@ -79,6 +79,10 @@ async function saveDoc(file) {
     doc.mtimeMs = res.mtimeMs;
     doc.conflict = false;
   }
+  if (window.logEvent) {
+    const lines = doc.model.getLineCount();
+    window.logEvent(res.ok ? `Editor saved ${file} (${lines} line${lines === 1 ? '' : 's'}).` : `Editor could not save ${file}: ${res.error}`);
+  }
   EditorTab.refreshAll();
   return res;
 }
@@ -202,6 +206,7 @@ class EditorTab {
         return;
       }
       this.tab.files.push(file);
+      if (window.logEvent && !quiet) window.logEvent(`Editor opened ${file}.`);
     }
     this.show(file);
   }

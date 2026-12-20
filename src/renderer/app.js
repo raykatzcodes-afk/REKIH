@@ -305,6 +305,7 @@ function targetPane() {
 
 function addTab(pane, fields) {
   const t = { id: newId(), ...fields };
+  logEvent(`Opened tab "${t.title}" (${describeTab(t)}).`);
   pane.node.tabs.push(t);
   createTab(pane, t);
   activate(pane, pane.node.tabs.length - 1);
@@ -393,7 +394,13 @@ function rename(pane, t, label) {
     if (done) return;
     done = true;
     const v = input.value.trim();
-    if (keep && v) { t.title = v.slice(0, 40); save(); }
+    if (keep && v && v.slice(0, 40) !== t.title) {
+      const r = tabs.get(t.id);
+      if (r) flushTab(r); // its lines so far go under the old name
+      logEvent(`Renamed tab "${t.title}" to "${v.slice(0, 40)}".`);
+      t.title = v.slice(0, 40);
+      save();
+    }
     renderTabs(pane);
   };
   input.addEventListener('keydown', (e) => {
@@ -412,6 +419,8 @@ function closeTab(pane, t) {
       !confirm(`Close "${t.title}"? Whatever runs in it will be stopped.`)) return;
   if (t.kind === 'editor' && r && r.editor && r.editor.hasUnsaved() &&
       !confirm(`"${t.title}" has files with unsaved changes. Close it anyway?`)) return;
+  if (r) flushTab(r);
+  logEvent(`Closed tab "${t.title}".`);
   if (r) {
     if (r.term) { W.kill(t.id); r.term.dispose(); }
     if (r.editor) r.editor.dispose();
@@ -526,6 +535,7 @@ async function spawn(r) {
   const rows = d && Number.isFinite(d.rows) ? d.rows : 30;
   r.term.resize(Math.max(2, cols), Math.max(2, rows));
   const t = r.tab;
+  logEvent(`"${t.title}" started: ${t.command || 'a shell'} (in ${t.cwd || '~'})`);
   await W.spawn({
     id: t.id, command: t.command, cwd: t.cwd, cols: r.term.cols, rows: r.term.rows, skipIfPort: t.skipIfPort,
     model: workspace.localModel, host: workspace.ollamaHost,
@@ -534,12 +544,140 @@ async function spawn(r) {
 
 W.onData((id, data) => {
   const r = tabs.get(id);
-  if (r && r.term) r.term.write(data);
+  if (r && r.term) { r.term.write(data); r.lastOutputAt = Date.now(); }
 });
+
+// ---------- the overseer (`rekih client`) ----------
+// While it runs, the main process asks for this once a minute, alongside a screenshot.
+
+const TAIL_LINES = 80;
+
+// The last lines a terminal shows (its scrollback included), without trailing empty lines.
+function terminalTail(term) {
+  const buf = term.buffer.active;
+  const lines = [];
+  for (let i = Math.max(0, buf.length - 400); i < buf.length; i++) {
+    const line = buf.getLine(i);
+    lines.push(line ? line.translateToString(true) : '');
+  }
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines.slice(-TAIL_LINES).join('\n');
+}
+
+window.__overseerSnapshot = () => ({
+  project: workspace && workspace.project || null,
+  tabs: [...tabs.values()].map((r) => {
+    const t = r.tab;
+    const o = { id: t.id, title: t.title, kind: t.kind, shown: r.el.classList.contains('shown') };
+    if (r.term) Object.assign(o, {
+      command: t.command || '', cwd: t.cwd || '', exited: !!r.exited, pending: !!r.pending,
+      lastOutputAt: r.lastOutputAt || 0, text: terminalTail(r.term),
+    });
+    if (r.webview) o.url = t.url;
+    if (r.editor) Object.assign(o, { files: (t.files || []).slice(0, 20), unsaved: r.editor.hasUnsaved() });
+    return o;
+  }),
+});
+
+W.onOverseer((on) => { document.getElementById('overseer').hidden = !on; });
+
+// ---------- session logging (bird menu > Logging; the file itself is written by src/logger.js) ----------
+// Every LOG_EVERY_MS each terminal's new lines go to the log under the tab's name (see termlog.js
+// for how screen text becomes lines). App events (tabs opened, closed, renamed, programs started and
+// exited, pages visited, files saved) go in as [app] lines.
+
+const LOG_EVERY_MS = 1500;
+const SCROLLBACK = 20000; // the terminals' scrollback size (startTerminal)
+let logging = { enabled: false, dir: '', file: null };
+
+function bufferView(b) {
+  return {
+    type: b.type, baseY: b.baseY, length: b.length,
+    // Not trimmed here: a wrapped line's space at the edge belongs to it (termlog trims after joining).
+    row: (i) => { const l = b.getLine(i); return l ? { text: l.translateToString(false), wrapped: l.isWrapped } : null; },
+  };
+}
+function termView(term) {
+  const v = bufferView(term.buffer.active);
+  if (v.type === 'alternate') v.normal = bufferView(term.buffer.normal);
+  return v;
+}
+
+function logEvent(text) {
+  if (logging.enabled) W.log.event(text);
+}
+window.logEvent = logEvent;
+
+// The lines a terminal added since last time, for the log (also used for its last words on close).
+// `final`: the tab is closing or its program ended, so its screen is logged now, quiet or not.
+function logBatch(r, final) {
+  if (!r.term) return null;
+  const view = termView(r.term);
+  if (!r.logState) r.logState = r.logFromNow ? TermLog.stateFromNow(view) : TermLog.newState();
+  r.logFromNow = false;
+  const now = final ? Infinity : Date.now();
+  const lines = TermLog.collect(r.logState, view, { now, lastOutputAt: r.lastOutputAt, limit: SCROLLBACK });
+  return lines.length ? { source: r.tab.title, lines } : null;
+}
+
+function flushTab(r) {
+  if (!logging.enabled) return;
+  try { const b = logBatch(r, true); if (b) W.log.lines([b]); } catch (err) { window.__errors.push('log: ' + err.message); }
+}
+
+function flushLog() {
+  if (!logging.enabled) return;
+  const batch = [];
+  for (const r of tabs.values()) {
+    try { const b = logBatch(r); if (b) batch.push(b); } catch (err) { window.__errors.push('log: ' + err.message); }
+  }
+  if (batch.length) W.log.lines(batch);
+}
+setInterval(flushLog, LOG_EVERY_MS);
+
+function applyLogState(st, fromNow) {
+  const was = logging.enabled;
+  logging = st;
+  // Turned on while terminals already hold text: start from now, not from their whole history.
+  if (st.enabled && !was) for (const r of tabs.values()) { r.logState = null; r.logFromNow = fromNow; }
+  const pill = document.getElementById('logpill');
+  pill.hidden = !st.enabled;
+  pill.title = st.error ? `Logging failed: ${st.error}` : `Logging everything to ${st.file || st.dir}\nClick to open the log folder.`;
+  pill.textContent = st.error ? '● Logging failed' : '● Logging';
+}
+W.log.onState((st) => applyLogState(st, true));
+
+function describeTab(t) {
+  if (t.kind === 'browser') return `browser at ${t.url}`;
+  if (t.kind === 'editor') return `editor in ${t.root || ''}`;
+  return `${t.command || 'shell'} in ${t.cwd || '~'}`;
+}
+
+async function toggleLogging() {
+  const st = await W.log.enable(!logging.enabled);
+  applyLogState(st, true);
+  if (st.enabled) {
+    logEvent(`Open tabs: ${[...tabs.values()].map((r) => `"${r.tab.title}" (${describeTab(r.tab)})`).join(', ')}.`);
+  }
+  if (st.error) alert(`Logging could not start: ${st.error}`);
+}
+
+async function pickLogFolder() {
+  const st = await W.log.pickDir();
+  applyLogState(st, true);
+  if (st.error) alert(`Logging could not use that folder: ${st.error}`);
+}
+
+async function openLogFolder() {
+  const err = await W.log.openDir();
+  if (err) alert(`Could not open the log folder: ${err}`);
+}
 
 W.onExit((id, code) => {
   const r = tabs.get(id);
   if (!r || !r.term) return;
+  flushTab(r);
+  logEvent(`"${r.tab.title}" exited with code ${code}.`);
   r.exited = true;
   r.term.write(`\r\n\x1b[90m[exited with code ${code}. Press Enter to start it again.]\x1b[0m\r\n`);
   renderTabs(r.pane);
@@ -594,6 +732,7 @@ function startBrowser(r) {
   wv.addEventListener('did-stop-loading', () => { if (!failed) waiting.hidden = true; });
   wv.addEventListener('did-navigate', (e) => {
     if (failed || !/^https?:|^about:/.test(e.url)) return;
+    if (logging.enabled) W.log.lines([{ source: t.title, lines: [`went to ${e.url}`] }]);
     t.url = e.url;
     if (document.activeElement !== address) address.value = e.url;
     save();
@@ -611,6 +750,8 @@ function startBrowser(r) {
 
 async function resetLayout() {
   if (!confirm('Put the default layout back? Every terminal restarts.')) return;
+  flushLog();
+  logEvent('Layout reset to the default; every terminal restarts.');
   await W.reset();
   W.reload();
 }
@@ -627,6 +768,8 @@ async function switchProject(folder) {
   const name = folder === ALL_PROJECTS ? 'all projects (~/Projects)' : folderName(folder);
   if (!confirm(`Re-open the workspace in ${name}? Every terminal restarts there` +
       (unsaved ? ', and unsaved editor changes are lost.' : '.'))) return;
+  flushLog();
+  logEvent(`Re-opening the workspace in ${folder}; every terminal restarts.`);
   openProject(workspace, folder);
   clearTimeout(saveTimer);
   await W.saveNow(workspace);
@@ -654,6 +797,15 @@ function showBirdMenu() {
     ['Picture-in-picture…', () => Pip.open(), { key: 'Ctrl+Shift+P' }],
     ['Local AI model…', showModelDialog, { title: `Which Ollama model the Qwen tabs use (now: ${safeModel(workspace.localModel)})` }],
     ['Reset layout…', resetLayout],
+    '-',
+    ['Logging'],
+    [logging.enabled ? '✓ Log everything to a file' : 'Log everything to a file', toggleLogging, {
+      current: logging.enabled,
+      title: logging.enabled ? `On: writing to ${logging.file}\nClick to stop logging.`
+        : 'Each time REKIH starts, a new text file records every tab: terminal text, programs started and stopped, pages, saved files.',
+    }],
+    ['Log folder…', pickLogFolder, { title: `Now: ${logging.dir}\nClick to choose another folder.` }],
+    ['Open log folder', openLogFolder, { title: logging.dir }],
     '-',
     ['Quit', () => W.quit()],
   ], box.left, box.bottom + 4, () => bird.classList.remove('open'));
@@ -715,6 +867,7 @@ async function showModelDialog() {
     if (h && safeHost(h) !== h.replace(/\/+$/, '')) { err.textContent = 'The server should look like http://192.168.1.20:11434'; return; }
     workspace.localModel = m;
     workspace.ollamaHost = h ? safeHost(h) : '';
+    logEvent(`Local AI model set to ${m}${h ? ` on ${workspace.ollamaHost}` : ''}.`);
     save();
     sheet.remove();
     const running = [...tabs.values()].filter((r) => r.term && !r.exited && (r.tab.command === QWEN_COMMAND || r.tab.command === QWEN_CHAT_COMMAND));
@@ -750,6 +903,10 @@ async function start() {
   await W.resetTerminals();
   workspace = await W.load();
   ensureIds(workspace.root);
+  // Before the tabs exist, so a run that starts with logging on logs every terminal from its first line.
+  applyLogState(await W.log.state(), false);
+  document.getElementById('logpill').addEventListener('click', openLogFolder);
+  logEvent(`Workspace opened in ${workspace.project || 'all projects (~/Projects)'}.`);
   renderLayout();
   explorer = new Explorer({
     state: workspace.explorer,

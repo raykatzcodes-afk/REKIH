@@ -30,4 +30,14 @@ contextBridge.exposeInMainWorld('ws', {
   onData: (cb) => ipcRenderer.on('pty:data', (_e, id, data) => cb(id, data)),
   onExit: (cb) => ipcRenderer.on('pty:exit', (_e, id, code) => cb(id, code)),
   onReset: (cb) => ipcRenderer.on('ui:reset', () => cb()),
+  onOverseer: (cb) => ipcRenderer.on('overseer:watching', (_e, on) => cb(on)),
+  log: {
+    state: () => ipcRenderer.invoke('log:state'),
+    enable: (on) => ipcRenderer.invoke('log:enable', on),
+    pickDir: () => ipcRenderer.invoke('log:pickDir'),
+    openDir: () => ipcRenderer.invoke('log:open'),
+    lines: (batch) => ipcRenderer.send('log:lines', batch),
+    event: (text) => ipcRenderer.send('log:event', text),
+    onState: (cb) => ipcRenderer.on('log:state', (_e, st) => cb(st)),
+  },
 });

@@ -86,14 +86,137 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 - **Shortcuts**: Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+P picture-in-picture.
 - Your layout is saved automatically. **Reset layout** brings back the default.
 
+## The overseer: `rekih client`
+
+When many agents run at once, type **`rekih client`** in any terminal (inside REKIH or not). It
+keeps a live board of the whole workspace:
+
+- **Focus** (once you set one): the project you're on, how long, its next step and open to-dos.
+- **Needs you**: an agent waiting for your approval or an answer, an error, an agent that looks
+  stuck, a finished task to review, a merge conflict, a checkpoint commit that's due. A bell rings
+  when an agent starts waiting for you.
+- **Next move**: the one thing to do next to keep the most work moving (your focus project first),
+  and why.
+- **Agents**: each terminal tab with its status (● working, ◆ needs you, ○ idle, ✔ done, ✖ error,
+  ■ stopped) and what it is doing right now.
+- **Projects**: a table of the projects you track (below), or the model's guess if you track none.
+- **Recent changes**: when each tab changed status.
+
+### Tracking your projects
+
+The overseer keeps a list of your projects between runs, and reads the facts about each one itself:
+its git branch, uncommitted changes, commits ahead or behind, the last commit, and which REKIH tabs
+work in it. You add the direction: a goal, the next step, to-dos, a focus.
+
+```
+/track                    track the folders your REKIH tabs work in (or /scan, then /track 3 or /track all)
+/focus web-dashboard      the project you're on now: timed, and the advice leans to it
+/goal dark mode shipped, settings page done      /step wire the toggle to the theme context
+/todo write the toggle test                      /done 1
+/projects                 the table of every project
+/p web                    one project in full: goal, next step, commits, to-dos, notes
+/standup                  what got done, what's in progress, what's blocked, what's next
+```
+
+```
+┌───┬──────────────────┬─────────────┬──────────┬─────────┬──────┬────────┬────────┬──────┬───────┬──────────────────────────┐
+│ # │ Project          │ State       │ Branch   │ Changes │ Sync │ Commit │ Agents │ Todo │ Focus │ Next / goal              │
+├───┼──────────────────┼─────────────┼──────────┼─────────┼──────┼────────┼────────┼──────┼───────┼──────────────────────────┤
+│ 1 │ ◉ web-dashboard  │ ◆ needs you │ main     │ ~9 ?8   │ =    │    12h │ ●3 ◆1  │  1/2 │   42m │ wire the toggle to the … │
+│ 2 │ calc-lang        │ ● moving    │ lexer    │ clean   │ ↑2   │    20m │ ●1     │  3/5 │   15m │ ☐ empty-input test       │
+└───┴──────────────────┴─────────────┴──────────┴─────────┴──────┴────────┴────────┴──────┴───────┴──────────────────────────┘
+```
+
+- A project can be named by its number, its name, or the start of it. Leave it out of `/todo`,
+  `/done`, `/goal`, `/step` and `/note` and they apply to your focus project; start with `@name`
+  to be sure (`/todo @calc fix the lexer`).
+- More: `/status <project> active|paused|blocked|done [why]`, `/note`, `/untrack`, `/focus off`.
+  `/help` in the overseer lists everything.
+- On its own, without asking the model, the overseer warns when:
+  - an agent has waited on you for more than 3 minutes
+  - a project has merge conflicts
+  - your focus project has had nothing moving for 20 minutes
+  - work has sat uncommitted for over 2 hours since the last commit
+
+  After 90 minutes of focus, it also suggests a break.
+- The model is told your goals, next steps, to-dos and git state, so `/next`, the board's next move
+  and your questions all aim at your focus project.
+- The same commands work in any terminal without the board: `rekih projects`, `rekih focus web`,
+  `rekih todo web fix the login`, `rekih standup`. `rekih help` lists them. The board picks up the
+  change at once.
+- Nothing in your projects is changed: the overseer only reads git. The list itself is
+  `overseer/projects.json` in REKIH's data folder.
+
+**Ask it questions**: type at the bottom and press Enter ("why is Codex quiet?", "which agent is
+furthest along?"). It answers from what the terminals and the screenshot show, naming the tab and
+the line it means, and shows its thinking as it goes.
+
+- `/next` asks what to do next: each agent's state, then your first, second and third move, each
+  with its reason.
+- `/why` shows the full reasoning behind the last answer (PgUp and PgDn scroll it).
+- `/look` (or Ctrl+R) takes a fresh look now, `/clear` forgets the conversation, Esc stops an
+  answer, `/quit` (or Ctrl+C) stops the overseer.
+- From a script: `rekih client --ask "what next?"` prints one answer with its reasoning and stops.
+
+How it works: while the overseer runs, REKIH saves a screenshot of its window and the last lines of
+each terminal once a minute (REKIH's top bar shows **● Overseer watching**). The overseer tells
+what it can on its own (a program that stopped, a permission prompt, a terminal busy or quiet) and
+asks your local AI model, through Ollama, to read the screenshot and the terminals. It asks only
+when something changed, so a quiet workspace costs nothing. A model that can read images (like
+qwen4) gets the screenshots; any other model works from the terminal text.
+
+- When the overseer stops, REKIH stops taking screenshots at once.
+- Options: `--model <name>` (default: the one chosen in REKIH), `--every <seconds>` (20 to 600),
+  `--no-bell`, `--once` (one look, then stop), `--ask "<question>"`. `rekih client --help` lists them.
+- Everything stays on your computer (unless REKIH points at Ollama on another machine). The files
+  are in REKIH's data folder under `overseer/` (on Windows `%APPDATA%\REKIH\overseer`): the newest
+  60 screenshots, the latest board, and `journal.md`, a running log of what happened.
+- `npm run setup` installs the `rekih` command for every terminal; REKIH's own terminals always
+  have it.
+
+## Logging
+
+Click the bird (top left). Under **Logging**:
+
+- **Log everything to a file** turns logging on or off. While it's on, a red **● Logging** badge
+  shows in the top bar; click it to open the log folder. The setting is remembered, so once it's
+  on, every start of REKIH logs.
+- **Log folder…** picks where the logs go. The default is `Documents\REKIH Logs`.
+- **Open log folder** opens that folder in Explorer (Finder on a Mac, the file manager on Linux).
+
+Each run of REKIH gets its own text file, named by when it started: `REKIH_2026-12-20_14-03-22.txt`.
+Everything is in time order, one line each, labelled with where it came from:
+
+```
+14:03:25 [app] "Claude_Main1" started: claude (in ~/Projects/web-dashboard)
+14:03:31 [Claude_Main1] ⎿ Edited src/settings/Theme.tsx (+42 lines)
+14:03:31 [Claude_Main1] Do you want to proceed?
+14:03:40 [Terminal1] PS C:\Users\you\Projects> npm test
+14:04:02 [app] Renamed tab "Terminal1" to "Tests".
+14:05:10 [overseer] next: Approve the npm install in Claude_Main1 (one keystroke unblocks it)
+```
+
+- **Terminals** (Claude Code, Codex, Qwen, shells) are logged as plain text: each line once, as it
+  scrolls up, and the screen whenever the terminal goes quiet (at most every 10 s for one that
+  never stops). Colours and screen redraws are left out.
+- **`[app]`** lines: tabs opened, closed and renamed; programs started and exited; projects
+  switched; pages the browser tabs visit; files the editor opens and saves; the local AI model.
+- **`[overseer]`**: if `rekih client` runs, its board updates, alerts, next moves, and your questions
+  and its answers are added too.
+- Turning logging off and on again carries on in the same file. Turned on while REKIH runs, it starts
+  from that moment; it doesn't copy what the terminals showed before.
+- Logs stay on your computer. They hold whatever your terminals showed, so be careful where you
+  share them.
+
 ## Where it's going
 
 The long-term goal of REKIH is **secure multi-server AI cluster routing in a single environment**:
 one window that sends work to AI models across several machines (your own PCs, servers, hosted
 models), picks the right one for each job, and keeps the connections between them locked down.
 
-Today's first steps toward that: local models through Ollama, and pointing the Qwen tab at Ollama on
-another computer (bird menu → Local AI model…).
+Today's first steps toward that: local models through Ollama, pointing the Qwen tab at Ollama on
+another computer (bird menu → Local AI model…), and the overseer (`rekih client`), which watches
+every agent in the workspace at once.
 
 ## Develop
 
@@ -101,7 +224,10 @@ another computer (bird menu → Local AI model…).
   system you are on (Windows `.exe`, macOS `.dmg`, Linux `.AppImage` and `.deb`).
 - Built with Electron, xterm.js, `@lydell/node-pty` (prebuilt, nothing to compile) and Monaco
   (VS Code's editor). The code is in `src/`: `main.js` (window, terminals, files), `core.js`
-  (layout file, shells per system), `renderer/` (the page), `qwen/` (the Qwen agent).
+  (layout file, shells per system), `renderer/` (the page), `qwen/` (the Qwen agent),
+  `overseer/` (`capture.js` saves the snapshots in the app, `client.js` is `rekih client`,
+  `board.js` holds its logic, `projects.js` and `commands.js` the project tracker), `logger.js` (the log files) with `renderer/termlog.js` (terminal
+  screen to log lines), `bin/` (the `rekih` command).
 - Debug switches (environment variables): `AIWS_PROFILE=<folder>` runs a separate copy with its own
   saved layout; `AIWS_DEBUG=1` logs the page's console to `<profile>/debug.log`;
   `AIWS_SCRIPT=<file.js>` runs a test script with real mouse and keyboard input;

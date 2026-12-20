@@ -1,0 +1,12 @@
+#!/bin/sh
+# The rekih command on macOS and Linux. Uses Node.js if it is installed, otherwise the Node inside
+# REKIH itself (REKIH_ELECTRON is set in REKIH's own terminals).
+here="$(cd "$(dirname "$0")" && pwd)"
+if command -v node >/dev/null 2>&1; then
+  exec node "$here/rekih.js" "$@"
+elif [ -n "$REKIH_ELECTRON" ]; then
+  ELECTRON_RUN_AS_NODE=1 exec "$REKIH_ELECTRON" "$here/rekih.js" "$@"
+else
+  echo "rekih needs Node.js (https://nodejs.org), or run it from a terminal inside REKIH." >&2
+  exit 1
+fi

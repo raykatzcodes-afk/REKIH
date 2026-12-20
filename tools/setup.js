@@ -2,7 +2,8 @@
 // 1. makes sure the Electron runtime was downloaded (some npm setups skip install scripts),
 // 2. checks which AI tools are installed and says how to get the missing ones,
 // 3. prepares the local Qwen model if Ollama and the base model are there,
-// 4. creates ~/Projects (where terminals start) and a REKIH shortcut (Desktop + app menu).
+// 4. creates ~/Projects (where terminals start) and a REKIH shortcut (Desktop + app menu),
+// 5. installs the `rekih` command (rekih client: the overseer) for every terminal.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -99,6 +100,28 @@ foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPD
   const desk = path.join(os.homedir(), 'Desktop');
   if (fs.existsSync(desk)) fs.writeFileSync(path.join(desk, 'rekih.desktop'), entry, { mode: 0o755 });
   ok('Shortcut "REKIH" in the app menu (and on the Desktop if there is one)');
+}
+
+step('5. The rekih command (rekih client: the overseer)');
+// REKIH's own terminals always have it. This makes it work in every other terminal too, from a
+// folder that is already on the PATH, so no system setting changes.
+const onPath = (dir) => (process.env.PATH || '').split(path.delimiter).some((p) => path.resolve(p).toLowerCase() === path.resolve(dir).toLowerCase());
+try {
+  if (WIN) {
+    const dir = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Microsoft', 'WindowsApps');
+    fs.writeFileSync(path.join(dir, 'rekih.cmd'), `@echo off\r\nnode "${path.join(ROOT, 'bin', 'rekih.js')}" %*\r\n`);
+    if (onPath(dir)) ok('Type "rekih client" in any terminal');
+    else warn(`Made ${path.join(dir, 'rekih.cmd')}, but that folder is not on the PATH; "rekih client" works in REKIH's own terminals.`);
+  } else {
+    const dir = path.join(os.homedir(), '.local', 'bin');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'rekih'), `#!/bin/sh\nexec "${path.join(ROOT, 'bin', 'rekih')}" "$@"\n`, { mode: 0o755 });
+    fs.chmodSync(path.join(ROOT, 'bin', 'rekih'), 0o755);
+    if (onPath(dir)) ok('Type "rekih client" in any terminal');
+    else warn(`Made ${path.join(dir, 'rekih')}; add ${dir} to your PATH to use it everywhere. It already works in REKIH's own terminals.`);
+  }
+} catch (err) {
+  warn(`Could not install the rekih command (${err.message}). It still works in REKIH's own terminals.`);
 }
 
 console.log('\nDone. Start REKIH from the shortcut, or with: npm start\n');

@@ -168,11 +168,31 @@ qwen4) gets the screenshots; any other model works from the terminal text.
 - When the overseer stops, REKIH stops taking screenshots at once.
 - Options: `--model <name>` (default: the one chosen in REKIH), `--every <seconds>` (20 to 600),
   `--no-bell`, `--once` (one look, then stop), `--ask "<question>"`. `rekih client --help` lists them.
-- Everything stays on your computer (unless REKIH points at Ollama on another machine). The files
+- Everything stays on your computer with the local model (unless REKIH points at Ollama on another
+  machine). With Claude as the brain (below), the screenshot and terminal text go to Claude. The files
   are in REKIH's data folder under `overseer/` (on Windows `%APPDATA%\REKIH\overseer`): the newest
   60 screenshots, the latest board, and `journal.md`, a running log of what happened.
 - `npm run setup` installs the `rekih` command for every terminal; REKIH's own terminals always
   have it.
+
+### Claude or the local model as the brain
+
+The overseer can think with your local model (the default) or with Claude:
+
+- **`rekih claude`** starts the overseer with Claude through the Claude Code CLI, on your own Claude
+  sign-in. `rekih claude --model opus` (or `haiku`, or a full model name) picks the model; Sonnet
+  is the default.
+- **`rekih qwen`** goes back to the local model.
+- The choice is remembered: after `rekih claude`, plain `rekih client` uses Claude too.
+- **`/brain claude [model]`** and **`/brain qwen`** switch it inside the board, while it runs.
+
+Claude is faster (a look takes about 10 seconds, against about 40 for qwen4) and sharper, but each
+look and question counts toward your Claude plan's limits; the status line shows how much of your
+5-hour limit is used. Looks still happen only when something changed. Every call is a one-off
+`claude -p` that runs locked down: no hooks, plugins, MCP servers or CLAUDE.md, no tools but Read
+(to open the screenshot), and nothing saved to your session history. Needs Claude Code installed and
+signed in. Claude keeps its reasoning private when run this way, so `/why` has less to show; ask it
+"why?" instead.
 
 ## Logging
 

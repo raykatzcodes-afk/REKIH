@@ -14,12 +14,17 @@ const fail = (err) => {
 
 if (cmd === 'client' || cmd === 'overseer') {
   require('../src/overseer/client').main(rest).catch(fail);
+} else if (cmd === 'claude' || cmd === 'qwen') {
+  // The overseer with that brain (and it stays the choice for `rekih client`).
+  require('../src/overseer/client').main(['--brain', cmd, ...rest]).catch(fail);
 } else if (PROJECT_COMMANDS.includes(cmd)) {
   require('../src/overseer/client').cli(cmd, rest).catch(fail);
 } else {
   console.log(`REKIH (REKTEK IDE & Harness)
 
   rekih client                  the overseer: a live board of your agents and projects
+  rekih claude                  the overseer with Claude as its brain (Claude Code CLI)
+  rekih qwen                    the overseer with the local model as its brain (Ollama)
   rekih client --help           its options
 
 Projects (the same as /projects, /focus … inside the overseer):

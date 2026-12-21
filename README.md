@@ -194,6 +194,26 @@ look and question counts toward your Claude plan's limits; the status line shows
 signed in. Claude keeps its reasoning private when run this way, so `/why` has less to show; ask it
 "why?" instead.
 
+## VSMicro: WinForms previews
+
+A tab that shows what a C# WinForms form or user control looks like, as Visual Studio's designer
+would, without the designer. For sanity checks, not for editing the layout.
+
+- Open it from **+ → VSMicro** and pick a `.cs` file, or press **▣ Design** (F7) on a `.cs` file in the editor.
+- It draws the form from the project's last build: it loads the built assembly, runs the form's
+  `InitializeComponent` (and its constructor when that takes no arguments), and takes a picture. A
+  form whose constructor takes services, as with dependency injection, gets `InitializeComponent` only.
+  Its `Load` and `Shown` handlers never run, so nothing connects to databases or devices.
+- **Build** runs `dotnet build` on the project (Ctrl+Shift+B in the editor too). **Auto** draws again
+  whenever the project is rebuilt, from here or from Visual Studio. A warning says when the source is
+  newer than the build.
+- The **Controls** list shows the control tree. Hover a row to outline that control; click the picture
+  to find the control under the pointer.
+- 32-bit (`x86`) projects work: REKIH picks the 32-bit renderer for them.
+- Needs the .NET SDK. The renderer (`src/vsmicro/helper`) is built once, the first time, into REKIH's
+  data folder. Like the Visual Studio designer, it runs the project's own form code, so only open
+  projects you trust.
+
 ## Logging
 
 Click the bird (top left). Under **Logging**:

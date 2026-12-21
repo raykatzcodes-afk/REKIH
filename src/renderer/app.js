@@ -37,6 +37,7 @@ const NEW_TAB_KINDS = [
   { label: 'Qwen', kind: 'terminal', command: QWEN_COMMAND, hint: 'local agent: reads files' },
   { label: 'Qwen chat', kind: 'terminal', command: QWEN_CHAT_COMMAND, hint: 'chat only' },
   { label: 'Browser', kind: 'browser', url: HOME_URL },
+  { label: 'VSMicro', kind: 'vsmicro', hint: 'WinForms preview (.cs)' },
 ];
 
 function save() {
@@ -332,17 +333,29 @@ async function openInEditor(file) {
   await r.editor.open(file);
 }
 
+// Shows a C# form in VSMicro: the target pane's VSMicro tab if it has one, else any, else a new one.
+function openInVsMicro(file) {
+  const pane = targetPane();
+  const all = [...tabs.values()].filter((r) => r.vsmicro);
+  const r = all.find((x) => x.pane === pane) || all[0];
+  if (!r) { addTab(pane, { title: 'VSMicro', kind: 'vsmicro', file }); return; }
+  activate(r.pane, r.pane.node.tabs.indexOf(r.tab));
+  r.vsmicro.load(file);
+}
+EditorTab.onDesign = openInVsMicro;
+
 function renderTabs(pane) {
   const { node } = pane;
   pane.tabsEl.replaceChildren(...node.tabs.map((t, i) => {
     const r = tabs.get(t.id);
     const b = el('div', 'tab' + (i === node.active ? ' active' : '') + (r && r.exited ? ' exited' : ''));
     b.title = (t.kind === 'browser' ? t.url : t.kind === 'editor' ? 'Files and code editor'
+      : t.kind === 'vsmicro' ? `VSMicro: WinForms preview${t.file ? '\n' + t.file : ''}`
       : `${t.command || 'shell'} in ${t.cwd || '~'}`) + '\nDouble-click to rename';
     const label = el('span', 'label', t.title);
     const close = el('button', 'x', '×');
     close.title = 'Close tab';
-    b.append(el('span', 'icon', { browser: '◎', editor: '{}' }[t.kind] || '>_'), label, close);
+    b.append(el('span', 'icon', { browser: '◎', editor: '{}', vsmicro: '▣' }[t.kind] || '>_'), label, close);
     b.addEventListener('click', () => { if (!justDragged) activate(pane, node.tabs.indexOf(t)); });
     b.addEventListener('pointerdown', (e) => startTabDrag(pane, t, b, e));
     b.addEventListener('contextmenu', (e) => {
@@ -424,6 +437,7 @@ function closeTab(pane, t) {
   if (r) {
     if (r.term) { W.kill(t.id); r.term.dispose(); }
     if (r.editor) r.editor.dispose();
+    if (r.vsmicro) r.vsmicro.dispose();
     r.el.remove();
     tabs.delete(t.id);
   }
@@ -454,6 +468,7 @@ function createTab(pane, t) {
   tabs.set(t.id, r);
   if (t.kind === 'browser') startBrowser(r);
   else if (t.kind === 'editor') r.editor = new EditorTab(r.el, t, save);
+  else if (t.kind === 'vsmicro') r.vsmicro = new VsMicroTab(r.el, t, { onChange: save, openCode: openInEditor });
   else startTerminal(r);
 }
 
@@ -575,6 +590,7 @@ window.__overseerSnapshot = () => ({
     });
     if (r.webview) o.url = t.url;
     if (r.editor) Object.assign(o, { files: (t.files || []).slice(0, 20), unsaved: r.editor.hasUnsaved() });
+    if (r.vsmicro) Object.assign(o, { file: t.file || null, preview: r.vsmicro.summary() });
     return o;
   }),
 });
@@ -650,6 +666,7 @@ W.log.onState((st) => applyLogState(st, true));
 function describeTab(t) {
   if (t.kind === 'browser') return `browser at ${t.url}`;
   if (t.kind === 'editor') return `editor in ${t.root || ''}`;
+  if (t.kind === 'vsmicro') return `VSMicro preview of ${t.file || 'nothing yet'}`;
   return `${t.command || 'shell'} in ${t.cwd || '~'}`;
 }
 
@@ -912,6 +929,7 @@ async function start() {
     state: workspace.explorer,
     save,
     openInEditor,
+    openInVsMicro,
     openTerminal: (folder) => newTerminal(folder),
   });
   renderProject();

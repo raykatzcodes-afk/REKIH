@@ -159,6 +159,8 @@ function describeTabs(snapshot, tracked, now) {
       parts.push(`### Tab "${t.title}" (browser) at ${t.url || '?'}`);
     } else if (t.kind === 'editor') {
       parts.push(`### Tab "${t.title}" (code editor) with ${(t.files || []).length ? (t.files || []).join(', ') : 'no files'} open${t.unsaved ? ', unsaved changes' : ''}`);
+    } else if (t.kind === 'vsmicro') {
+      parts.push(`### Tab "${t.title}" (VSMicro, a WinForms form preview) of ${t.file || 'no file'}: ${t.preview || '?'}`);
     }
   }
   return parts;

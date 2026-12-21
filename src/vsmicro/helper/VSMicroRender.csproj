@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- VSMicro's renderer: loads a built WinForms assembly, builds one form or user control the way
+       the Visual Studio designer does (InitializeComponent), and saves a PNG of it.
+       REKIH builds this on first use with the installed .NET SDK; TargetFramework is passed in
+       (-p:TargetFramework=netN.0-windows) so it matches whatever SDK is on the machine. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RollForward>LatestMajor</RollForward>
+    <AssemblyName>VSMicroRender</AssemblyName>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0050;WFO1000;WFDEV005</NoWarn>
+  </PropertyGroup>
+</Project>

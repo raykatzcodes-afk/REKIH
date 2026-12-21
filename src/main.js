@@ -11,6 +11,7 @@ const {
 const { safeModel, safeHost } = require('./renderer/layout');
 const { startOverseer } = require('./overseer/capture');
 const { createLogger } = require('./logger');
+const { createVsMicro } = require('./vsmicro/host');
 
 // The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
 // outside the app archive (asarUnpack), where a plain Node can run it.
@@ -31,6 +32,7 @@ const terms = new Map(); // tab id -> pty
 let win = null;
 let overseer = null;
 let logger = null; // session logging (src/logger.js), set up when the app is ready
+let vsmicro = null; // VSMicro form previews (src/vsmicro), set up when the app is ready
 
 const stateFile = () => path.join(app.getPath('userData'), 'workspace.json');
 
@@ -195,6 +197,21 @@ ipcMain.handle('fs:expand', (_e, p) => expandHome(p));
 ipcMain.handle('fs:pickFolder', async (_e, start) => {
   const r = await dialog.showOpenDialog(win, { defaultPath: expandHome(start), properties: ['openDirectory'] });
   return r.canceled ? null : r.filePaths[0];
+});
+
+ipcMain.handle('fs:pickFile', async (_e, start, filters) => {
+  const r = await dialog.showOpenDialog(win, { defaultPath: expandHome(start || '~'), properties: ['openFile'], filters: filters || [] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+// ---------- VSMicro: WinForms previews ----------
+const vsm = () => vsmicro || (vsmicro = createVsMicro(app.getPath('userData')));
+ipcMain.handle('vsmicro:render', (_e, file) => vsm().render(expandHome(file)));
+ipcMain.handle('vsmicro:build', (_e, file) => vsm().build(expandHome(file)));
+ipcMain.handle('vsmicro:assembly', async (_e, file) => {
+  const dll = vsm().newestBuild(expandHome(file));
+  if (!dll) return null;
+  try { return { path: dll, mtimeMs: fs.statSync(dll).mtimeMs }; } catch { return null; }
 });
 
 // The models an Ollama server has, for the Local AI model dialog. { models: [names] } or { error }.

@@ -170,6 +170,9 @@ class EditorTab {
         scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 2, model: null,
       });
       this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => this.save());
+      // C#: Ctrl+Shift+B builds the file's project (dotnet build), F7 shows the form in VSMicro.
+      this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyB, () => this.buildCs());
+      this.editor.addCommand(monaco.KeyCode.F7, () => this.design());
       this.editor.onDidChangeCursorPosition(() => this.renderStatus());
       this.editor.onDidChangeModelContent(() => EditorTab.refreshAll());
     });
@@ -261,6 +264,19 @@ class EditorTab {
     if (this.editor) this.editor.dispose();
   }
 
+  design() {
+    if (isCs(this.tab.file) && EditorTab.onDesign) EditorTab.onDesign(this.tab.file);
+  }
+
+  async buildCs() {
+    if (!isCs(this.tab.file)) return;
+    if (docs.get(this.tab.file) && isDirty(docs.get(this.tab.file))) await this.save();
+    this.flash('Building…');
+    const r = await window.ws.vsmicro.build(this.tab.file);
+    const first = (r.output || r.error || '').split(/\r?\n/).find((l) => /error/i.test(l)) || r.error || '';
+    this.flash(r.ok ? `Built ${baseName(r.project)}` : `Build failed: ${first.trim().slice(0, 200)}`);
+  }
+
   flash(text) {
     this.flashText = text;
     clearTimeout(this.flashTimer);
@@ -289,6 +305,13 @@ class EditorTab {
         return b;
       }),
     );
+    if (isCs(this.tab.file)) {
+      const sp = document.createElement('span');
+      sp.style.flex = '1';
+      this.strip.append(sp,
+        mkButton('Build', 'Build this C# project with dotnet (Ctrl+Shift+B)', () => this.buildCs(), 'ghost'),
+        mkButton('▣ Design', 'Show this form in VSMicro (F7)', () => this.design(), 'ghost'));
+    }
     const doc = this.tab.file && docs.get(this.tab.file);
     if (doc && doc.conflict) {
       this.bar.replaceChildren(
@@ -332,6 +355,8 @@ function textSpan(t) {
   s.textContent = t;
   return s;
 }
+
+function isCs(file) { return !!file && /\.cs$/i.test(file); }
 
 function mkButton(text, title, onClick, cls = 'iconbtn') {
   const b = document.createElement('button');

@@ -318,3 +318,40 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 }
 .menu button:hover { background: #262c37; }
 .menu .hint { color: var(--dim); font-size: 11px; margin-left: 6px; }
+
+/* ---------- VSMicro (WinForms preview) ---------- */
+.vsm { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #0f1115; outline: none; }
+.vsm-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 34px; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--panel); overflow-x: auto; scrollbar-width: none; }
+.vsm-title { flex: 1; min-width: 80px; display: flex; align-items: baseline; gap: 8px; overflow: hidden; white-space: nowrap; }
+.vsm-brand { font-weight: 700; color: #b48cff; letter-spacing: .3px; }
+.vsm-file { color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+.vsm-btn, .vsm-zoom { flex: none; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 5px; background: #171b22; color: #c8ccd4; cursor: pointer; font: inherit; font-size: 12px; }
+.vsm-btn:hover:not(:disabled) { background: #232935; color: #fff; }
+.vsm-btn:disabled { opacity: .45; cursor: default; }
+.vsm-btn.on { border-color: #6f4fd6; background: #2a2142; color: #e2d6ff; }
+.vsm.busy .vsm-brand::after { content: ' ●'; color: #eed49f; animation: vsmPulse 1s infinite alternate; }
+@keyframes vsmPulse { from { opacity: .3; } to { opacity: 1; } }
+.vsm-body { flex: 1; min-height: 0; display: flex; }
+.vsm-stage { flex: 1; min-width: 0; position: relative; overflow: auto; display: flex; padding: 16px;
+  background-color: #14171d; background-image: radial-gradient(#262b35 1px, transparent 1px); background-size: 14px 14px; outline: none; }
+.vsm-frame { position: relative; margin: auto; flex: none; box-shadow: 0 6px 28px rgba(0,0,0,.55), 0 0 0 1px #3a4050; cursor: crosshair; }
+.vsm-frame[hidden] { display: none; }
+.vsm-frame img { display: block; image-rendering: auto; }
+.vsm-hi { position: absolute; pointer-events: none; border: 2px solid #b48cff; background: rgba(180,140,255,.12); box-sizing: border-box; }
+.vsm-hi[hidden] { display: none; }
+.vsm-msg { margin: auto; max-width: 70ch; white-space: pre-wrap; color: var(--dim); text-align: center; line-height: 1.5; }
+.vsm-msg.err { text-align: left; color: #ff9aa2; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; background: #1d1518; border: 1px solid #4a2830; padding: 12px 14px; border-radius: 6px; }
+.vsm-msg[hidden] { display: none; }
+.vsm-side { width: 270px; flex: none; overflow: auto; border-left: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+.vsm-side[hidden] { display: none; }
+.vsm-side-head { position: sticky; top: 0; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--dim); font-weight: 600; }
+.vsm-row { display: flex; gap: 6px; align-items: baseline; height: 21px; line-height: 21px; padding-right: 6px; white-space: nowrap; cursor: default; overflow: hidden; }
+.vsm-row:hover { background: #1b2029; }
+.vsm-row.sel { background: #2a2142; }
+.vsm-row.hidden-ctl { opacity: .45; }
+.vsm-type { color: #7dcfff; flex: none; }
+.vsm-name { color: #c8ccd4; flex: none; }
+.vsm-text { color: #a6da95; overflow: hidden; text-overflow: ellipsis; }
+.vsm-warn { flex: none; }
+.vsm-w { padding: 4px 10px; background: #3a3020; color: #eed49f; font-size: 12px; border-top: 1px solid #4a3e24; }
+.vsm-status { flex: none; height: 22px; line-height: 22px; padding: 0 10px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

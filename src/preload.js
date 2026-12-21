@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('ws', {
     reveal: (file) => ipcRenderer.send('fs:reveal', file),
     expand: (p) => ipcRenderer.invoke('fs:expand', p),
     pickFolder: (start) => ipcRenderer.invoke('fs:pickFolder', start),
+    pickFile: (start, filters) => ipcRenderer.invoke('fs:pickFile', start, filters),
+  },
+  vsmicro: {
+    render: (file) => ipcRenderer.invoke('vsmicro:render', file),
+    build: (file) => ipcRenderer.invoke('vsmicro:build', file),
+    assembly: (file) => ipcRenderer.invoke('vsmicro:assembly', file),
   },
   openExternal: (url) => ipcRenderer.send('open:external', url),
   pipSources: () => ipcRenderer.invoke('pip:sources'),

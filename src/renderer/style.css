@@ -355,3 +355,39 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .vsm-warn { flex: none; }
 .vsm-w { padding: 4px 10px; background: #3a3020; color: #eed49f; font-size: 12px; border-top: 1px solid #4a3e24; }
 .vsm-status { flex: none; height: 22px; line-height: 22px; padding: 0 10px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A file dragged over a pane */
+.pane.file-over { outline: 2px dashed #b48cff; outline-offset: -3px; }
+.pane.file-over::after { content: attr(data-drop-hint); position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+  padding: 6px 12px; border-radius: 6px; background: #2a2142; color: #e2d6ff; font-size: 12px; pointer-events: none; z-index: 50; white-space: nowrap; }
+.tree-row[draggable="true"] { cursor: grab; }
+.pane.file-over:not(.maximized) { position: relative; }
+
+/* Lines an agent just changed on disk (editor) */
+.monaco-editor .agent-change { background: rgba(180, 140, 255, .16); }
+.monaco-editor .agent-delete { border-top: 2px solid rgba(180, 140, 255, .7); }
+.monaco-editor .agent-change-gutter { background: #b48cff; width: 3px !important; margin-left: 3px; }
+
+/* ---------- Find in files (in the Files drawer) ---------- */
+.sr { display: none; flex-direction: column; flex: 1; min-height: 0; }
+#explorer.searching .sr { display: flex; }
+#explorer.searching > :not(.sr, .ex-resizer) { display: none; }
+.sr-bar { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 6px 8px 10px; }
+.sr-input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 5px; background: #0f1115; color: var(--text); font: inherit; }
+.sr-input:focus { outline: none; border-color: var(--accent); }
+.sr-info { flex: none; padding: 5px 12px; font-size: 11px; color: var(--dim); }
+.sr-list { flex: 1; min-height: 0; overflow: auto; padding-bottom: 8px; }
+.sr-name { display: flex; align-items: baseline; gap: 6px; padding: 5px 10px 2px 12px; font-weight: 600; white-space: nowrap; }
+.sr-name .dim { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; font-size: 11px; }
+.sr-n { flex: none; font-size: 11px; font-weight: 400; color: var(--dim); }
+.sr-hit { display: flex; gap: 8px; padding: 1px 8px 1px 0; cursor: pointer; font: 12px/1.5 "Cascadia Mono", Consolas, Menlo, monospace; color: #c8ccd4; white-space: pre; }
+.sr-hit:hover { background: #1b2029; }
+.sr-hit.sel { background: #1d2a27; }
+.sr-line { flex: none; width: 44px; text-align: right; color: var(--dim); }
+.sr-code { overflow: hidden; text-overflow: ellipsis; }
+.sr-code mark { background: #4a3d13; color: #ffd866; border-radius: 2px; }
+
+.vsm-side { outline: none; }
+.vsm-var { flex: none; color: #ffd866; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; }
+.vsm-does { flex: none; color: #c099ff; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; }
+.vsm-var ~ .vsm-name, .vsm-does ~ .vsm-name { color: var(--dim); }

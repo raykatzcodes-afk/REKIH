@@ -124,4 +124,4 @@ async function ask({ messages, model, shot, cwd, signal, onText, onThinking }) {
   return into;
 }
 
-module.exports = { flatten, args, check, look, ask, usageText, DEFAULT_MODEL, BIN };
+module.exports = { flatten, args, run, check, look, ask, usageText, DEFAULT_MODEL, BIN };

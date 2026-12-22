@@ -1,4 +1,5 @@
 // VSMicro, main process side: renders a WinForms form or user control from a .cs file to a PNG.
+// Blazor components (.razor) go to razor.js.
 // The work is done by a small .NET program (src/vsmicro/helper) that REKIH builds on first use with
 // the installed .NET SDK, once for 64-bit and, if a project needs it, once for 32-bit (a 32-bit
 // project's build only loads into a 32-bit process). Nothing here writes into the user's project
@@ -6,28 +7,12 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { DOTNET, run, buildHelper, tail } = require('../dotnet');
+const { renderHtml, assetFinder } = require('./razor');
 
 const SRC = path.join(__dirname, 'helper').replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
 const SOURCES = ['Program.cs', 'VSMicroRender.csproj'];
-const DOTNET = process.env.REKIH_DOTNET || 'dotnet';
 const ARCH_ERROR = /architecture is not compatible|BadImageFormat/i;
-
-function run(cmd, args, opts = {}) {
-  return new Promise((resolve) => {
-    execFile(cmd, args, { windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: opts.timeout || 120000, ...opts },
-      (err, stdout, stderr) => resolve({ code: err ? (err.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr), err }));
-  });
-}
-
-// The newest .NET SDK's major version, e.g. 11, to target net11.0-windows. null when none is installed.
-async function sdkMajor() {
-  const r = await run(DOTNET, ['--list-sdks'], { timeout: 20000 });
-  if (r.err && r.err.code === 'ENOENT') return null;
-  const majors = [...r.stdout.matchAll(/^(\d+)\.\d+\.\d+/gm)].map((m) => Number(m[1]));
-  return majors.length ? Math.max(...majors) : null;
-}
 
 // The arch a .NET assembly needs: 'x86' for one built for 32-bit only, else 'x64'.
 // Reads the PE header: machine i386 + CLR flags 32BITREQUIRED without ILONLY-anycpu-preferred.
@@ -56,42 +41,13 @@ function assemblyArch(dll) {
   return 'x64';
 }
 
-function createVsMicro(dataDir) {
+// snapshot(html, find): takes the picture of a Blazor component's page (snapshot.js, needs Electron).
+function createVsMicro(dataDir, { snapshot } = {}) {
   const root = path.join(dataDir, 'vsmicro');
-  const building = new Map(); // arch -> Promise<exe>
-
-  // Builds the helper for one arch if its sources changed since the last build. Returns the exe path.
-  function helper(arch) {
-    if (!building.has(arch)) {
-      const p = (async () => {
-        const hash = crypto.createHash('sha1');
-        for (const f of SOURCES) hash.update(fs.readFileSync(path.join(SRC, f)));
-        const stamp = hash.digest('hex').slice(0, 12);
-        const out = path.join(root, `helper-${arch}`);
-        const exe = path.join(out, 'VSMicroRender.exe');
-        const stampFile = path.join(out, 'stamp.txt');
-        if (fs.existsSync(exe) && fs.existsSync(stampFile) && fs.readFileSync(stampFile, 'utf8') === stamp) return exe;
-        const major = await sdkMajor();
-        if (!major) throw new Error('VSMicro needs the .NET SDK (dotnet) to render forms. Install it from https://dotnet.microsoft.com/download and restart REKIH.');
-        // Build from a copy in the data folder: never writes obj/bin into REKIH's own folder.
-        const src = path.join(root, `src-${arch}`);
-        fs.rmSync(src, { recursive: true, force: true });
-        fs.mkdirSync(src, { recursive: true });
-        fs.copyFileSync(path.join(SRC, 'Program.cs'), path.join(src, 'Program.cs'));
-        const proj = fs.readFileSync(path.join(SRC, 'VSMicroRender.csproj'), 'utf8')
-          .replace(/<TargetFramework[^>]*>[^<]*<\/TargetFramework>/, `<TargetFramework>net${major}.0-windows</TargetFramework>`);
-        fs.writeFileSync(path.join(src, 'VSMicroRender.csproj'), proj);
-        const r = await run(DOTNET, ['build', path.join(src, 'VSMicroRender.csproj'), '-c', 'Release', '-r', `win-${arch}`,
-          '--self-contained', 'false', '-o', out, '--nologo', '-v', 'q'], { timeout: 300000 });
-        if (r.code !== 0 || !fs.existsSync(exe)) throw new Error('Could not build the VSMicro renderer:\n' + tail(r.stdout + r.stderr));
-        fs.writeFileSync(stampFile, stamp);
-        return exe;
-      })();
-      building.set(arch, p);
-      p.catch(() => building.delete(arch)); // try again next time
-    }
-    return building.get(arch);
-  }
+  const helper = (arch) => buildHelper({
+    src: SRC, files: SOURCES, outDir: path.join(root, `helper-${arch}`), exe: 'VSMicroRender.exe', arch,
+    tfm: (major) => `net${major}.0-windows`, what: 'the VSMicro renderer',
+  });
 
   async function renderWith(arch, file, dll) {
     const exe = await helper(arch);
@@ -111,11 +67,21 @@ function createVsMicro(dataDir) {
     return res;
   }
 
-  // file: a .cs (or .Designer.cs) defining a Form or UserControl. Renders it from the newest build.
+  async function renderRazor(file) {
+    const proj = projectOf(file), dll = newestBuild(file);
+    const { page, ...res } = await renderHtml({ file, dll, proj, root });
+    if (!res.ok) return res;
+    const { cut, ...shot } = await snapshot(page, assetFinder(dll, path.dirname(proj)));
+    if (cut) res.warnings.push('The page is very tall: only its top is shown.');
+    return { ...res, ...shot };
+  }
+
+  // file: a .razor component, or a .cs (or .Designer.cs) defining a Form or UserControl. Renders it from the newest build.
   async function render(file) {
     try {
-      if (!/\.cs$/i.test(file)) return { ok: false, error: 'VSMicro previews C# files (.cs) that define a form or user control.' };
+      if (!/\.(cs|razor)$/i.test(file)) return { ok: false, error: 'VSMicro previews C# files (.cs) that define a form or user control, and Blazor components (.razor).' };
       if (!fs.existsSync(file)) return { ok: false, error: 'File not found: ' + file };
+      if (/\.razor$/i.test(file)) return await renderRazor(file);
       const dll = newestBuild(file);
       const arch = dll ? assemblyArch(dll) : 'x64';
       let res = await renderWith(arch, file, dll);
@@ -171,10 +137,6 @@ function newestBuild(file) {
   };
   walk(path.join(path.dirname(proj), 'bin'), 0);
   return best && best.p;
-}
-
-function tail(text, lines = 25) {
-  return String(text).trim().split(/\r?\n/).slice(-lines).join('\n');
 }
 
 module.exports = { createVsMicro, assemblyArch, newestBuild, projectOf };

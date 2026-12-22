@@ -15,6 +15,8 @@ function fileColour(name) {
 }
 
 class FileTree {
+  static DRAG_TYPE = 'application/x-rekih-path';
+
   // opts: { onSelect(entry), onOpen(entry), onContext(entry, event) }
   constructor(container, root, opts = {}) {
     this.container = container;
@@ -99,6 +101,14 @@ class FileTree {
       if (entry.dir) this.toggle(entry);
       if (this.opts.onSelect) this.opts.onSelect(entry);
     });
+    // Files can be dragged onto a pane: forms and Blazor components open in VSMicro, other files in the editor.
+    if (!entry.dir) {
+      row.draggable = true;
+      row.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData(FileTree.DRAG_TYPE, entry.path);
+        e.dataTransfer.effectAllowed = 'copy';
+      });
+    }
     row.addEventListener('dblclick', () => {
       if (!entry.dir && this.opts.onOpen) this.opts.onOpen(entry);
     });

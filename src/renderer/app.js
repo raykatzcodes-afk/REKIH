@@ -18,6 +18,7 @@ let workspace = null;
 let saveTimer = null;
 let lastPane = null; // the pane last clicked or typed in: new terminals and opened files go there
 let explorer = null;
+let search = null; // Find in files, inside the explorer drawer
 
 const TERM_THEME = {
   background: '#0f1115', foreground: '#d7dae0', cursor: '#4fd1a5', cursorAccent: '#0f1115',
@@ -37,7 +38,7 @@ const NEW_TAB_KINDS = [
   { label: 'Qwen', kind: 'terminal', command: QWEN_COMMAND, hint: 'local agent: reads files' },
   { label: 'Qwen chat', kind: 'terminal', command: QWEN_CHAT_COMMAND, hint: 'chat only' },
   { label: 'Browser', kind: 'browser', url: HOME_URL },
-  { label: 'VSMicro', kind: 'vsmicro', hint: 'WinForms preview (.cs)' },
+  { label: 'VSMicro', kind: 'vsmicro', hint: 'form preview (.cs, .razor)' },
 ];
 
 function save() {
@@ -148,6 +149,7 @@ function buildPane(node) {
   const mark = () => { lastPane = pane; };
   root.addEventListener('pointerdown', mark, true);
   root.addEventListener('focusin', mark);
+  acceptFileDrops(pane);
 
   // A tab that already runs (dragged here from another pane) keeps its terminal, page or editor.
   node.tabs.forEach((t) => { const r = tabs.get(t.id); if (r) adoptTab(pane, r); else createTab(pane, t); });
@@ -318,31 +320,95 @@ function newTerminal(cwd = workFolder(workspace)) {
   addTab(targetPane(), { title: 'Shell', kind: 'terminal', command: '', cwd });
 }
 
+// ---------- dropping files on a pane ----------
+// From the Files drawer, an editor's file list, or Windows Explorer. A C# form or user control opens
+// in VSMicro; any other file opens in the editor. On a terminal the path is typed instead (quoted),
+// so an agent can be pointed at a file by dropping it.
+
+function isFileDrag(e) {
+  const types = [...(e.dataTransfer ? e.dataTransfer.types : [])];
+  return types.includes(FileTree.DRAG_TYPE) || types.includes('Files');
+}
+
+function droppedPaths(e) {
+  const own = e.dataTransfer.getData(FileTree.DRAG_TYPE);
+  if (own) return [own];
+  return [...e.dataTransfer.files].map((f) => W.files.pathFor(f)).filter(Boolean);
+}
+
+function acceptFileDrops(pane) {
+  const { root } = pane;
+  // Capture phase: the editor (Monaco) and the terminal would otherwise take the drop as text.
+  root.addEventListener('dragover', (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    const r = activeRun(pane);
+    root.dataset.dropHint = r && r.term && !r.exited ? 'Drop to type the path' : 'Drop to open: forms and .razor in VSMicro, the rest in the editor';
+    root.classList.add('file-over');
+  }, true);
+  root.addEventListener('dragleave', (e) => { if (!root.contains(e.relatedTarget)) root.classList.remove('file-over'); }, true);
+  root.addEventListener('drop', (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    root.classList.remove('file-over');
+    dropFiles(pane, droppedPaths(e));
+  }, true);
+}
+
+function activeRun(pane) {
+  const t = pane.node.tabs[pane.node.active];
+  return t && tabs.get(t.id);
+}
+
+async function dropFiles(pane, paths) {
+  if (!paths.length) return;
+  lastPane = pane;
+  const r = activeRun(pane);
+  if (r && r.term && !r.exited) {
+    const quote = (p) => (/[\s'"&()]/.test(p) ? `"${p}"` : p);
+    W.write(r.tab.id, paths.map(quote).join(' ') + ' ');
+    r.term.focus();
+    return;
+  }
+  for (const p of paths) {
+    const st = await W.files.stat(p);
+    if (!st) continue;
+    if (await W.vsmicro.renderable(p)) openInVsMicro(p, pane);
+    else openInEditor(p, pane);
+  }
+}
+
 // Opens a file in an editor tab: the target pane's editor if it has one, else any editor,
-// else a new editor tab in the target pane.
-async function openInEditor(file) {
-  const pane = targetPane();
+// else a new editor tab in the target pane. With `here` (a drop), only that pane's editor counts.
+async function openInEditor(file, here, at) {
+  const pane = here || targetPane();
   const editors = [...tabs.values()].filter((r) => r.editor);
-  let r = editors.find((x) => x.pane === pane) || editors[0];
+  let r = editors.find((x) => x.pane === pane) || (here ? null : editors[0]);
   if (!r) {
     const t = addTab(pane, { title: 'Editor', kind: 'editor', root: explorer ? explorer.tree.root : workFolder(workspace), files: [] });
     r = tabs.get(t.id);
   } else {
     activate(r.pane, r.pane.node.tabs.indexOf(r.tab));
   }
-  await r.editor.open(file);
+  await (at ? r.editor.openAt(file, at) : r.editor.open(file));
 }
 
-// Shows a C# form in VSMicro: the target pane's VSMicro tab if it has one, else any, else a new one.
-function openInVsMicro(file) {
-  const pane = targetPane();
+// Shows a C# form or Blazor component in VSMicro: the target pane's VSMicro tab if it has one, else any, else a new one.
+function openInVsMicro(file, here) {
+  const pane = here || targetPane();
   const all = [...tabs.values()].filter((r) => r.vsmicro);
-  const r = all.find((x) => x.pane === pane) || all[0];
+  const r = all.find((x) => x.pane === pane) || (here ? null : all[0]);
   if (!r) { addTab(pane, { title: 'VSMicro', kind: 'vsmicro', file }); return; }
   activate(r.pane, r.pane.node.tabs.indexOf(r.tab));
   r.vsmicro.load(file);
 }
-EditorTab.onDesign = openInVsMicro;
+EditorTab.onDesign = (file) => openInVsMicro(file);
+// A file dropped outside every pane must not make the window navigate to it.
+document.addEventListener('dragover', (e) => { if (isFileDrag(e)) e.preventDefault(); });
+document.addEventListener('drop', (e) => { if (isFileDrag(e)) e.preventDefault(); });
 
 function renderTabs(pane) {
   const { node } = pane;
@@ -350,7 +416,7 @@ function renderTabs(pane) {
     const r = tabs.get(t.id);
     const b = el('div', 'tab' + (i === node.active ? ' active' : '') + (r && r.exited ? ' exited' : ''));
     b.title = (t.kind === 'browser' ? t.url : t.kind === 'editor' ? 'Files and code editor'
-      : t.kind === 'vsmicro' ? `VSMicro: WinForms preview${t.file ? '\n' + t.file : ''}`
+      : t.kind === 'vsmicro' ? `VSMicro: form preview${t.file ? '\n' + t.file : ''}`
       : `${t.command || 'shell'} in ${t.cwd || '~'}`) + '\nDouble-click to rename';
     const label = el('span', 'label', t.title);
     const close = el('button', 'x', '×');
@@ -793,7 +859,33 @@ async function switchProject(folder) {
   W.reload();
 }
 
+// Opens a project in a new REKIH window and leaves this one as it is. The new window starts from
+// this window's layout (fresh tab ids, so no terminal is shared), or from the layout that project
+// had last time. A window that already shows the project comes forward instead.
+async function openProjectWindow(folder) {
+  const ws = JSON.parse(JSON.stringify(workspace));
+  eachPaneNode(ws.root, (p) => { for (const t of p.tabs) t.id = newId(); });
+  delete ws.pip;
+  openProject(ws, folder);
+  const how = await W.openWindow(folder === ALL_PROJECTS ? null : folder, ws);
+  logEvent(how === 'focused' ? `${folder} is already open in another window; brought it forward.` : `Opened ${folder} in a new window.`);
+  if (folder !== ALL_PROJECTS) {
+    workspace.recentProjects = [folder].concat((workspace.recentProjects || []).filter((p) => p !== folder)).slice(0, 8);
+    save();
+  }
+}
+
+function eachPaneNode(node, fn) {
+  if (node.type === 'pane') fn(node);
+  else node.children.forEach((c) => eachPaneNode(c, fn));
+}
+
 async function pickProject() {
+  const folder = await W.files.pickFolder(workspace.project || ALL_PROJECTS);
+  if (folder) openProjectWindow(folder);
+}
+
+async function pickProjectHere() {
   const folder = await W.files.pickFolder(workspace.project || ALL_PROJECTS);
   if (folder) switchProject(folder);
 }
@@ -802,15 +894,17 @@ function showBirdMenu() {
   const bird = document.getElementById('birdmenu');
   const box = bird.getBoundingClientRect();
   const recent = (workspace.recentProjects || []).map((p) =>
-    [folderName(p), () => switchProject(p), { title: p, current: p === workspace.project }]);
+    [folderName(p), () => (p === workspace.project ? null : openProjectWindow(p)), { title: p + (p === workspace.project ? '\n(this window)' : '\nOpens in a new window'), current: p === workspace.project }]);
   bird.classList.add('open');
   showMenu([
-    ['Open project folder…', pickProject, { title: 'Pick a folder; the workspace re-opens in it' }],
-    ['All projects (~/Projects)', () => switchProject(ALL_PROJECTS), { current: !workspace.project }],
+    ['Open project folder…', pickProject, { title: 'Pick a folder; it opens in a new window and this one stays as it is' }],
+    ['Open folder in this window…', pickProjectHere, { title: 'Pick a folder; this window re-opens in it (its terminals restart)' }],
+    ['All projects (~/Projects)', () => (workspace.project ? openProjectWindow(ALL_PROJECTS) : null), { current: !workspace.project, title: 'Opens in a new window' }],
     ...(recent.length ? ['-', ['Recent projects'], ...recent] : []),
     '-',
     ['New terminal', () => newTerminal(), { key: 'Ctrl+Shift+T' }],
     ['Files', () => explorer.toggle(), { key: 'Ctrl+Shift+E' }],
+    ['Find in files…', findInFiles, { key: 'Ctrl+Shift+F' }],
     ['Picture-in-picture…', () => Pip.open(), { key: 'Ctrl+Shift+P' }],
     ['Local AI model…', showModelDialog, { title: `Which Ollama model the Qwen tabs use (now: ${safeModel(workspace.localModel)})` }],
     ['Reset layout…', resetLayout],
@@ -903,6 +997,17 @@ function renderProject() {
   document.title = p ? `${folderName(p)} - REKIH` : 'REKIH';
 }
 
+// Ctrl+Shift+F: starts from the variable selected in VSMicro, or the word at the editor's cursor or
+// selected in a terminal, in whichever tab was used last.
+function findInFiles() {
+  const r = lastPane && activeRun(lastPane);
+  let seed = {};
+  if (r && r.vsmicro) seed = r.vsmicro.searchSeed();
+  else if (r && r.editor) seed = r.editor.searchSeed();
+  else if (r && r.term) { const s = r.term.getSelection().trim(); if (s && !s.includes('\n')) seed = { text: s }; }
+  search.open(seed);
+}
+
 // Shortcuts that work everywhere, even while a terminal has the keyboard (capture phase runs first).
 function onShortcut(e) {
   const mod = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey;
@@ -910,6 +1015,7 @@ function onShortcut(e) {
   const key = e.key.toLowerCase();
   if (key === 't') newTerminal();
   else if (key === 'e') explorer.toggle();
+  else if (key === 'f') findInFiles();
   else if (key === 'p') Pip.toggle();
   else return;
   e.preventDefault();
@@ -931,7 +1037,9 @@ async function start() {
     openInEditor,
     openInVsMicro,
     openTerminal: (folder) => newTerminal(folder),
+    find: findInFiles,
   });
+  search = new SearchPanel(explorer, { openAt: (file, hit) => openInEditor(file, null, hit), fallbackRoot: () => workspace.project || explorer.tree.root });
   renderProject();
   document.getElementById('reset').addEventListener('click', resetLayout);
   document.getElementById('birdmenu').addEventListener('click', showBirdMenu);

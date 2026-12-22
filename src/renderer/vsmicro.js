@@ -1,7 +1,8 @@
 // VSMicro: a tab that shows what a WinForms form or user control looks like, the way Visual Studio's
 // designer does, without the designer. Pick a .cs file; REKIH renders the form from the project's
 // last build (src/vsmicro) and shows the picture, the control tree, and any warnings. Auto mode
-// renders again whenever the project is rebuilt.
+// renders again whenever the project is rebuilt. Blazor components (.razor) work the same way, with
+// their HTML elements as the tree.
 'use strict';
 
 class VsMicroTab {
@@ -39,7 +40,7 @@ class VsMicroTab {
       tab.tree = !tab.tree; this.syncButtons(); this.hooks.onChange(); requestAnimationFrame(() => this.layout());
     });
     bar.append(this.title,
-      btn('Open…', 'Pick a .cs file that defines a form or user control', () => this.pick()),
+      btn('Open…', 'Pick a form or user control (.cs), or a Blazor component (.razor)', () => this.pick()),
       this.renderBtn, this.buildBtn, this.autoBtn, this.zoomSel, this.treeBtn,
       btn('Code', 'Open the file in an editor tab', () => { if (tab.file) this.hooks.openCode(tab.file); }));
 
@@ -55,6 +56,7 @@ class VsMicroTab {
     this.msg = div('vsm-msg');
     this.stage.append(this.frame, this.msg);
     this.side = div('vsm-side');
+    this.side.tabIndex = 0;
     body.append(this.stage, this.side);
 
     this.warn = div('vsm-warn');
@@ -73,7 +75,7 @@ class VsMicroTab {
     this.syncButtons();
     this.show();
     if (tab.file) this.render();
-    else this.message('Open a .cs file that defines a WinForms form or user control.\nVSMicro draws it from the project\'s last build, like the Visual Studio designer.');
+    else this.message('Open a WinForms form or user control (.cs), or a Blazor component (.razor).\nVSMicro draws it from the project\'s last build, like the Visual Studio designer.');
     this.poll = setInterval(() => this.checkBuild(), 2000);
   }
 
@@ -91,7 +93,7 @@ class VsMicroTab {
 
   async pick() {
     const start = this.tab.file ? this.tab.file.replace(/[\\/][^\\/]*$/, '') : '~/Projects';
-    const f = await window.ws.files.pickFile(start, [{ name: 'C# forms', extensions: ['cs'] }]);
+    const f = await window.ws.files.pickFile(start, [{ name: 'Forms and Blazor components', extensions: ['cs', 'razor'] }]);
     if (f) this.load(f);
   }
 
@@ -179,12 +181,12 @@ class VsMicroTab {
     this.msg.hidden = true;
     this.frame.hidden = false;
     this.img.src = r.image;
-    const parts = [r.class, r.kind, `${r.width}×${r.height}`, `${r.controls} controls`,
-      r.mode === 'constructor' ? 'ran its constructor' : 'InitializeComponent only',
-      `build of ${r.builtAt}`, r.arch === 'x86' ? '32-bit' : '64-bit', `${r.ms} ms`];
+    const parts = [r.class, r.kind, `${r.width}×${r.height}`, `${r.controls} ${r.razor ? 'elements' : 'controls'}`,
+      r.razor ? (r.layout ? `in ${r.layout}` : '') : r.mode === 'constructor' ? 'ran its constructor' : 'InitializeComponent only',
+      `build of ${r.builtAt}`, r.razor ? '' : r.arch === 'x86' ? '32-bit' : '64-bit', `${r.ms} ms`].filter(Boolean);
     this.statusText(parts.join('  ·  '));
     this.status.title = r.assembly || '';
-    this.side.append(div('vsm-side-head', `Controls (${r.controls})`), this.treeEl(r.tree, 0, 0, 0));
+    this.side.append(div('vsm-side-head', `${r.razor ? 'Elements' : 'Controls'} (${r.controls})`), this.treeEl(r.tree, 0, 0, 0));
   }
 
   // The control tree; hovering a row outlines that control on the picture.
@@ -193,13 +195,17 @@ class VsMicroTab {
     const x = depth === 0 ? 0 : ox + n.x, y = depth === 0 ? 0 : oy + n.y;
     const row = div('vsm-row' + (n.visible ? '' : ' hidden-ctl'));
     row.style.paddingLeft = 6 + depth * 12 + 'px';
-    row.append(span('vsm-type', n.type), span('vsm-name', n.name || ''), span('vsm-text', n.text ? `“${n.text}”` : ''));
-    row.title = `${n.type} ${n.name}\n${n.w}×${n.h} at ${x},${y}${n.visible ? '' : '\n(hidden)'}`;
+    row.append(span('vsm-type', n.type));
+    // The variable it shows, or what it does ("onclick: Start()").
+    if (n.vars) row.append(span(/^[\w-]+: /.test(n.vars[0]) ? 'vsm-does' : 'vsm-var', n.vars.join(' / ')));
+    row.append(span('vsm-name', n.name || ''), span('vsm-text', n.text ? `“${n.text}”` : ''));
+    row.title = `${n.type} ${n.name}\n${n.w}×${n.h} at ${x},${y}${n.visible ? '' : '\n(hidden)'}${n.uses ? '\n' + n.uses.join('\n') + '\nin ' + n.file : ''}`;
     const rect = { x, y, w: n.w, h: n.h };
     row.addEventListener('mouseenter', () => this.highlight(rect));
     row.addEventListener('mouseleave', () => this.highlight(null));
-    row.addEventListener('click', () => { this.highlight(rect, true); });
+    row.addEventListener('click', () => this.select(row));
     row._rect = rect;
+    row._node = n;
     box.appendChild(row);
     // Child positions are relative to the parent's client area: close enough for an outline.
     for (const c of n.children || []) box.appendChild(this.treeEl(c, x, y, depth + 1));
@@ -225,12 +231,25 @@ class VsMicroTab {
       const r = row._rect;
       if (px >= r.x && py >= r.y && px < r.x + r.w && py < r.y + r.h && (!best || r.w * r.h <= best._rect.w * best._rect.h)) best = row;
     }
-    for (const row of this.side.querySelectorAll('.vsm-row.sel')) row.classList.remove('sel');
-    if (best) {
-      best.classList.add('sel');
-      best.scrollIntoView({ block: 'nearest' });
-      this.highlight(best._rect, true);
-    }
+    this.select(best);
+    if (best) best.scrollIntoView({ block: 'nearest' });
+  }
+
+  // What Find in files starts from: the last part of the selected element's variable
+  // (State.SerialNumber -> SerialNumber), or a WinForms control's name.
+  searchSeed() {
+    const row = this.side.querySelector('.vsm-row.sel');
+    const name = row ? String((row._node.vars || [row._node.file ? '' : this.res.razor ? '' : row._node.name])[0] || '') : '';
+    return { file: this.tab.file, text: (/([\p{L}\p{N}_]+)(?:\(\))?$/u.exec(name) || [])[1] || '' };
+  }
+
+  select(row) {
+    for (const r of this.side.querySelectorAll('.vsm-row.sel')) r.classList.remove('sel');
+    if (!row) return;
+    row.classList.add('sel');
+    this.highlight(row._rect, true);
+    const n = row._node;
+    if (n.vars) this.statusText(`${n.uses.join('  ·  ')}  ·  ${n.file}  ·  Ctrl+Shift+F finds it in the project`);
   }
 
   layout() {

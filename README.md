@@ -64,7 +64,8 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 
 ## Use
 
-- **The bird (top left) is the File menu**: open a project folder (every terminal restarts in it),
+- **The bird (top left) is the File menu**: open a project folder (it opens in a new window and the one
+  you are in stays as it is; a project already open comes forward), open a folder in this window,
   recent projects, new terminal, files, picture-in-picture, reset layout, quit.
 - **Tabs**: click to switch, double-click the name to rename (programs can't rename them), drag a
   tab to another pane, or to a pane's edge to make a new pane. `+` opens Shell, Claude Code, Codex,
@@ -72,7 +73,13 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 - **Panes**: drag the gaps to resize. `◫` splits right, `⬓` splits down, `⤢` fills the window.
 - **Files**: the folder icon (or Ctrl+Shift+E) opens a file browser with a preview. Double-click a
   file to edit it.
-- **Editor**: Ctrl+S saves. Files changed by Claude or Codex reload by themselves.
+- **Find in files**: Ctrl+Shift+F searches every file of the project. It starts from the variable selected in
+  VSMicro, or the word at the editor's cursor, and looks in the repository or solution that file belongs to
+  (what `.gitignore` leaves out is skipped). Click a result to open it at that line.
+- **Editor**: Ctrl+S saves. When Claude, Codex or Qwen change an open file, only the changed lines are
+  replaced (your cursor and scroll stay) and they glow purple for a few seconds. With unsaved edits of
+  your own the agent's changes are merged in; only edits to the same lines bring up Reload or Keep mine,
+  and saving first takes in the disk's newer changes, so a save never wipes out an agent's edit.
 - **Picture-in-picture**: the picture icon (or Ctrl+Shift+P) shows another window (music, a game)
   or one of your tabs in a small box at the bottom right. Drag its title bar to move it, its
   top-left corner to resize it.
@@ -83,7 +90,7 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   can still chat. The agent asks for a 32k context so thinking models don't lose the question.
 - **Terminals**: Ctrl+C copies selected text, Ctrl+V pastes, right-click copies or pastes. When a
   program exits, press Enter to start it again.
-- **Shortcuts**: Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+P picture-in-picture.
+- **Shortcuts**: Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+F find in files, Ctrl+Shift+P picture-in-picture.
 - Your layout is saved automatically. **Reset layout** brings back the default.
 
 ## The overseer: `rekih client`
@@ -194,12 +201,23 @@ look and question counts toward your Claude plan's limits; the status line shows
 signed in. Claude keeps its reasoning private when run this way, so `/why` has less to show; ask it
 "why?" instead.
 
-## VSMicro: WinForms previews
+## Add-ons: your own `rekih` commands
 
-A tab that shows what a C# WinForms form or user control looks like, as Visual Studio's designer
-would, without the designer. For sanity checks, not for editing the layout.
+A file `~/.rekih/addons/<name>.js` adds the command `rekih <name>`. It exports `main(args)` (async) and,
+for `rekih help`, a one-line `summary`. Built-in commands can't be replaced.
 
-- Open it from **+ → VSMicro** and pick a `.cs` file, or press **▣ Design** (F7) on a `.cs` file in the editor.
+## More than one copy
+
+Start REKIH again while it is open and you get another, separate copy. The second starts with the first
+one's layout and then keeps its own (in `copies/2` inside REKIH's data folder), with its own browser
+sign-ins. Unsaved edits are not shared between copies. `rekih client` watches the first copy only.
+
+## VSMicro: WinForms and Blazor previews
+
+A tab that shows what a C# WinForms form or user control, or a Blazor component (`.razor`), looks like,
+as Visual Studio's designer would, without the designer. For sanity checks, not for editing the layout.
+
+- Open it from **+ → VSMicro** and pick a `.cs` or `.razor` file, or press **▣ Design** (F7) on one in the editor.
 - It draws the form from the project's last build: it loads the built assembly, runs the form's
   `InitializeComponent` (and its constructor when that takes no arguments), and takes a picture. A
   form whose constructor takes services, as with dependency injection, gets `InitializeComponent` only.
@@ -209,6 +227,23 @@ would, without the designer. For sanity checks, not for editing the layout.
   newer than the build.
 - The **Controls** list shows the control tree. Hover a row to outline that control; click the picture
   to find the control under the pointer.
+- **Drag and drop:** drag a file from the Files drawer, an editor's file list, or Windows Explorer onto a
+  pane. A form or user control (C# with `InitializeComponent`) or a `.razor` file opens in VSMicro; any other file opens in
+  the editor, with its language worked out from the extension (`.csproj`, `.resx` and `.xaml` as XML) or the
+  first line. Dropped on a terminal, the path is typed instead, to point an agent at the file.
+- **Blazor components** (.NET 8 or newer) are drawn from the last build too, 1280 pixels wide, with the
+  app's style sheets, and a page inside its layout.
+  - The app's `Program.cs` runs up to `builder.Build()` to get its real services, and stops there: no
+    server, no hosted services. Code before that line does run, and so does the component's
+    `OnInitialized`. The working folder is a throwaway one with a copy of `appsettings*.json`, so a
+    database file kept beside the app is created fresh, not touched. One named by a full path or a
+    connection string is the real one. The environment is called `VSMicro`, for code that wants to check.
+  - The element list names the **variable** behind each element (`dd State.SerialNumber`) or what a click
+    runs (`onclick: Start()`), read from the compiled component. Select one and press Ctrl+Shift+F to find it.
+  - To preview past a login, let the app read a start-up user from its settings and set it in
+    `appsettings.VSMicro.json`, which only the preview loads.
+  - A component that needs parameters gets sample ones, from the app's own services where it can; a
+    warning lists them. It is a picture: buttons do nothing, and JavaScript does not run.
 - 32-bit (`x86`) projects work: REKIH picks the 32-bit renderer for them.
 - Needs the .NET SDK. The renderer (`src/vsmicro/helper`) is built once, the first time, into REKIH's
   data folder. Like the Visual Studio designer, it runs the project's own form code, so only open

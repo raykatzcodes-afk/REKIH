@@ -20,6 +20,7 @@ class Explorer {
     this.pinBtn = button('📌', 'Keep the Files drawer open beside the panes', () => this.setPinned(!this.state.pinned));
     head.append(
       span('ex-title', 'Files'),
+      ...(this.hooks.find ? [button('⌕', 'Find in files (Ctrl+Shift+F)', () => this.hooks.find())] : []),
       button('↑', 'Up one folder', () => this.setRoot(this.tree.root + '/..')),
       button('⟳', 'Refresh', () => this.tree.refresh()),
       this.pinBtn,
@@ -95,6 +96,7 @@ class Explorer {
 
   // The folder icon: opens it, or closes it (unpinning first if it was pinned).
   toggle() {
+    if (this.el.classList.contains('searching')) { this.el.classList.remove('searching'); this.show(); return; }
     if (this.state.pinned) { this.setPinned(false); this.hide(); return; }
     if (this.isOpen()) this.hide();
     else this.show();
@@ -151,6 +153,7 @@ class Explorer {
       ]
       : [
         ['Open in editor', () => this.hooks.openInEditor(entry.path)],
+        ...(/\.(cs|razor)$/i.test(entry.path) && this.hooks.openInVsMicro ? [['Open in VSMicro', () => this.hooks.openInVsMicro(entry.path)]] : []),
         ['Preview', () => this.showPreview(entry.path)],
         ['Show in file manager', () => window.ws.files.reveal(entry.path)],
         ['Copy path', () => navigator.clipboard.writeText(entry.path)],

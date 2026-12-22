@@ -16,13 +16,17 @@ const { modelSettings } = require('../qwen/tools');
 const { formatLines } = require('../renderer/termlog');
 const P = require('./projects');
 const Cmd = require('./commands');
+const Claude = require('./claude');
 
 const HELP = `rekih client: the overseer. A live board of every agent running in REKIH and of the projects
 you track, and answers about them.
 
-  rekih client [options]
+  rekih client [options]     the overseer with the brain you used last (the local model at first)
+  rekih claude [options]     the overseer with Claude as its brain, through the Claude Code CLI
 
-  --model <name>   the Ollama model that reads the screenshots (default: the one chosen in REKIH)
+  --brain qwen|claude  which brain reads the workspace: the local model (Ollama) or Claude. Remembered.
+  --model <name>   the brain's model: an Ollama model (default: the one chosen in REKIH), or for Claude
+                   sonnet (default), opus, haiku or a full model name
   --every <sec>    how often REKIH takes a screenshot, 20 to 600 (default 60)
   --no-bell        no bell when an agent starts waiting for you
   --once           take one look, print the board and stop
@@ -33,8 +37,14 @@ In the board: type a question and press Enter, or a command (/help lists them al
   /next   what to do next, in order, with the reasons    /why   the reasoning behind the last answer
   /projects  the table of your projects                  /focus <project>  the one you are on now
   /todo, /done, /goal, /step, /note, /track, /standup     /look  a fresh look now (also Ctrl+R)
+  /brain claude|qwen [model]  switch the brain while it runs
   /clear  forget the conversation    /quit  stop (also Ctrl+C)    Esc stops an answer; PgUp/PgDn scroll
 REKIH shows "Overseer watching" while this runs.
+
+With Claude, each look and question is a one-off "claude -p" call on your Claude sign-in (it counts
+toward your plan's limits; the status line shows how much of your 5-hour limit is used). Those calls
+run locked down: no hooks, plugins or CLAUDE.md, no tools but Read for the screenshot, nothing saved.
+Looks happen only when something changed.
 
 The project commands also work on their own, without the board: rekih projects, rekih focus <p>,
 rekih todo <p> <text>, rekih standup … (rekih help lists them).`;
@@ -82,6 +92,11 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--model') o.model = argv[++i];
+    else if (a === '--brain') {
+      o.brain = String(argv[++i] || '').toLowerCase();
+      if (o.brain === 'ollama' || o.brain === 'local') o.brain = 'qwen';
+      if (!['qwen', 'claude'].includes(o.brain)) o.error = `--brain is qwen or claude, not "${o.brain}"`;
+    }
     else if (a === '--every') o.every = Number(argv[++i]);
     else if (a === '--dir') o.dir = argv[++i];
     else if (a === '--ask') o.ask = String(argv[++i] || '').trim() || B.NEXT_QUESTION;
@@ -157,14 +172,25 @@ async function main(argv, extra = {}) {
   const dir = path.join(data, 'overseer');
   fs.mkdirSync(dir, { recursive: true });
   const ws = readJson(path.join(data, 'workspace.json')) || {};
-  const model = safeModel(args.model || ws.localModel);
+  // The brain: the local model through Ollama ("qwen", the default) or Claude through the Claude Code
+  // CLI ("claude", `rekih claude`). The choice is remembered in overseer/settings.json; --model sets
+  // the model of the brain in use.
+  const settingsFile = path.join(dir, 'settings.json');
+  const saved = readJson(settingsFile) || {};
+  const brain = { name: args.brain || saved.brain || 'qwen', claudeModel: saved.claudeModel || Claude.DEFAULT_MODEL };
+  if (brain.name === 'claude' && args.model) brain.claudeModel = String(args.model).replace(/[^\w.\-:[\]]/g, '').slice(0, 60) || Claude.DEFAULT_MODEL;
+  const saveBrain = () => { try { writeJson(settingsFile, { ...readJson(settingsFile), brain: brain.name, claudeModel: brain.claudeModel }); } catch { /* next time */ } };
+  if (args.brain || (brain.name === 'claude' && args.model)) saveBrain();
+  const model = safeModel((brain.name === 'qwen' && args.model) || ws.localModel);
   const host = safeHost(process.env.OLLAMA_HOST && !ws.ollamaHost ? process.env.OLLAMA_HOST : ws.ollamaHost);
   const started = Date.now();
   const batch = args.once || !!args.ask; // one job, plain output, then stop
+  const isClaude = () => brain.name === 'claude';
+  const brainLabel = () => (isClaude() ? `Claude (${brain.claudeModel}) via the claude CLI` : model);
 
   const state = {
     snapshot: null, tracked: {}, board: readJson(path.join(dir, 'board.json')), events: [],
-    info: { model, status: 'Starting…' }, lastLook: 0, looking: false, lookWanted: true, settings: null,
+    info: { model: brainLabel(), status: 'Starting…' }, lastLook: 0, looking: false, lookWanted: true, settings: null,
   };
   const chat = { history: [], busy: null, input: '', scroll: 0, note: '' };
   let wantAt = started; // asks REKIH for a screenshot straight away
@@ -224,10 +250,22 @@ async function main(argv, extra = {}) {
       .filter(Boolean);
     try { fs.appendFileSync(file, formatLines(new Date(), 'overseer', lines) + '\n'); } catch { /* ignore */ }
   };
-  journal(`\n## ${new Date().toLocaleString('en-GB')}: overseer started (${model})`);
+  journal(`\n## ${new Date().toLocaleString('en-GB')}: overseer started (${brainLabel()})`);
 
   // ---- the model ----
   async function checkModel() {
+    if (isClaude()) {
+      try {
+        await Claude.check();
+        state.settings = { claude: true, vision: true, thinking: true };
+        state.info.vision = true;
+        return true;
+      } catch (err) {
+        state.settings = null;
+        state.info.problem = err.message;
+        return false;
+      }
+    }
     try {
       const res = await fetch(host + '/api/show', { method: 'POST', body: JSON.stringify({ model }), signal: AbortSignal.timeout(8000) });
       if (res.status === 404) throw new Error(`Ollama has no model "${model}". Pick one in REKIH (bird menu, Local AI model) or pass --model.`);
@@ -244,9 +282,20 @@ async function main(argv, extra = {}) {
     }
   }
 
-  const latestImage = () => {
+  const shotPath = () => {
     const shot = state.snapshot && state.snapshot.shot && path.join(dir, 'shots', state.snapshot.shot);
-    return state.settings && state.settings.vision && shot && fs.existsSync(shot) ? fs.readFileSync(shot).toString('base64') : null;
+    return state.settings && state.settings.vision && shot && fs.existsSync(shot) ? shot : null;
+  };
+  // Ollama takes the picture itself (base64); Claude opens the file (its path).
+  const latestImage = () => {
+    const shot = shotPath();
+    if (!shot) return null;
+    return isClaude() ? shot : fs.readFileSync(shot).toString('base64');
+  };
+  const claudeCwd = () => (fs.existsSync(path.join(dir, 'shots')) ? path.join(dir, 'shots') : dir);
+  const noteUsage = (r) => {
+    if (r && r.usage) state.info.usage = r.usage;
+    if (r && r.cost) state.info.cost = (state.info.cost || 0) + r.cost;
   };
 
   async function look() {
@@ -258,21 +307,26 @@ async function main(argv, extra = {}) {
     draw();
     const t0 = Date.now();
     try {
-      const body = {
-        model,
-        messages: B.buildMessages(state.snapshot, state.tracked, state.board, Date.now(), latestImage(), projectsText()),
-        stream: false,
-        format: B.SCHEMA,
-        keep_alive: '15m',
-        options: { ...state.settings.options, num_predict: 2000, temperature: 0.2 },
-      };
-      if (state.settings.thinking) body.think = false;
-      const res = await fetch(host + '/api/chat', {
-        method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(5 * 60 * 1000),
-      });
-      if (!res.ok) throw new Error(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      const out = await res.json();
-      const board = B.parseBoard(out.message && out.message.content);
+      const messages = B.buildMessages(state.snapshot, state.tracked, state.board, Date.now(), latestImage(), projectsText());
+      let content;
+      if (isClaude()) {
+        const r = await Claude.look({ messages, schema: B.SCHEMA, model: brain.claudeModel, shot: shotPath(), cwd: claudeCwd() });
+        noteUsage(r);
+        content = r.text;
+      } else {
+        const body = {
+          model, messages, stream: false, format: B.SCHEMA, keep_alive: '15m',
+          options: { ...state.settings.options, num_predict: 2000, temperature: 0.2 },
+        };
+        if (state.settings.thinking) body.think = false;
+        const res = await fetch(host + '/api/chat', {
+          method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(5 * 60 * 1000),
+        });
+        if (!res.ok) throw new Error(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        const out = await res.json();
+        content = out.message && out.message.content;
+      }
+      const board = B.parseBoard(content);
       if (!board) throw new Error('the model\'s answer was not a board; trying again next time');
       const oldAlerts = new Set(((state.board && state.board.alerts) || []));
       state.board = { ...board, at: Date.now() };
@@ -321,29 +375,40 @@ async function main(argv, extra = {}) {
     draw();
     const timer = setInterval(draw, 1000); // the "thinking for N s" counter
     try {
-      const body = {
-        model,
-        messages: B.buildQuestion(state.snapshot, state.tracked, state.board, state.events, chat.history.slice(0, -1), question, Date.now(), latestImage(), projectsText()),
-        stream: true,
-        keep_alive: '15m',
-        options: { ...state.settings.options, num_predict: 8000, temperature: 0.4 },
-      };
-      if (state.settings.thinking) body.think = true;
-      const res = await fetch(host + '/api/chat', {
-        method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' },
-        signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(5 * 60 * 1000)]),
-      });
-      if (!res.ok) throw new Error(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const messages = B.buildQuestion(state.snapshot, state.tracked, state.board, state.events, chat.history.slice(0, -1), question, Date.now(), latestImage(), projectsText());
       let last = 0;
-      for await (const part of ndjson(res)) {
-        if (part.error) throw new Error(part.error);
-        const m = part.message || {};
-        if (m.thinking) { if (!ex.thoughtFrom) ex.thoughtFrom = Date.now(); ex.thinking += m.thinking; }
-        if (m.content) { if (ex.thoughtFrom && !ex.thoughtTo) ex.thoughtTo = Date.now(); ex.a += m.content; }
+      // Each piece of the answer as it arrives, from either brain.
+      const part = (thinking, content) => {
+        if (thinking) { if (!ex.thoughtFrom) ex.thoughtFrom = Date.now(); ex.thinking += thinking; }
+        if (content) { if (!ex.firstText) ex.firstText = Date.now(); if (ex.thoughtFrom && !ex.thoughtTo) ex.thoughtTo = Date.now(); ex.a += content; }
         if (batch) {
-          if (m.thinking) process.stdout.write(`\x1b[90m${m.thinking}\x1b[0m`);
-          if (m.content) { if (!last) process.stdout.write('\n\n'); last = 1; process.stdout.write(m.content); }
+          if (thinking) process.stdout.write(`\x1b[90m${thinking}\x1b[0m`);
+          if (content) { if (!last) process.stdout.write('\n\n'); last = 1; process.stdout.write(content); }
         } else if (Date.now() - last > 120) { last = Date.now(); draw(); }
+      };
+      if (isClaude()) {
+        const r = await Claude.ask({
+          messages, model: brain.claudeModel, shot: shotPath(), cwd: claudeCwd(), signal: ctl.signal,
+          onText: (t) => part(null, t), onThinking: (t) => part(t, null),
+        });
+        noteUsage(r);
+        if (r.error && !ex.a.trim()) throw new Error(r.error);
+      } else {
+        const body = {
+          model, messages, stream: true, keep_alive: '15m',
+          options: { ...state.settings.options, num_predict: 8000, temperature: 0.4 },
+        };
+        if (state.settings.thinking) body.think = true;
+        const res = await fetch(host + '/api/chat', {
+          method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' },
+          signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(5 * 60 * 1000)]),
+        });
+        if (!res.ok) throw new Error(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        for await (const p of ndjson(res)) {
+          if (p.error) throw new Error(p.error);
+          const m = p.message || {};
+          part(m.thinking, m.content);
+        }
       }
       if (ex.thoughtFrom && !ex.thoughtTo) ex.thoughtTo = Date.now();
       if (!ex.a.trim()) ex.error = ex.thinking ? 'The model only thought and gave no answer. /why shows its thinking.' : 'The model gave no answer.';
@@ -397,16 +462,36 @@ async function main(argv, extra = {}) {
     else if (cmd === '/why') {
       const ex = [...chat.history].reverse().find((h) => h.done);
       if (!ex) chat.note = 'Ask something first; /why then shows how the model reasoned.';
-      else if (!ex.thinking) chat.note = 'That answer came without visible reasoning (the model does not think out loud).';
+      else if (!ex.thinking) {
+        chat.note = isClaude() ? 'Claude keeps its reasoning private when run this way; ask it "why?" and it explains.'
+          : 'That answer came without visible reasoning (the model does not think out loud).';
+      }
       else { ex.why = !ex.why; chat.scroll = 0; chat.jumpToWhy = ex.why; }
     } else if (cmd === '/look') lookNow();
-    else if (cmd === '/clear') { chat.history = []; chat.scroll = 0; chat.note = 'Conversation cleared.'; }
+    else if (cmd === '/brain') {
+      const [, which, m] = text.split(/\s+/);
+      const name = String(which || '').toLowerCase().replace(/^(ollama|local)$/, 'qwen');
+      if (!['qwen', 'claude'].includes(name)) chat.note = `The brain is ${isClaude() ? 'Claude' : 'the local model'} (${brainLabel()}). /brain claude [sonnet|opus|haiku] or /brain qwen switches it.`;
+      else {
+        brain.name = name;
+        if (name === 'claude' && m) brain.claudeModel = m.replace(/[^\w.\-:[\]]/g, '').slice(0, 60) || Claude.DEFAULT_MODEL;
+        saveBrain();
+        state.settings = null; // checked again before the next look
+        delete state.info.problem;
+        delete state.info.usage;
+        state.info.model = brainLabel();
+        journal(`- ${clock(Date.now())} brain: ${brainLabel()}`);
+        lookNow();
+        chat.note = `The brain is now ${brainLabel()}. Taking a fresh look with it…`;
+      }
+    } else if (cmd === '/clear') { chat.history = []; chat.scroll = 0; chat.note = 'Conversation cleared.'; }
     else if (cmd === '/quit' || cmd === '/exit') quit();
     else if (cmd === '/help') {
       show(text, [
         `${B.C.bold}Ask${B.C.reset}  type any question and press Enter`,
         '  /next   what to do next, in order, with reasons     /why    the reasoning behind the last answer',
         '  /look   a fresh look now (Ctrl+R)                   /clear  forget the conversation    /quit  stop (Ctrl+C)',
+        `  /brain claude [sonnet|opus|haiku] or /brain qwen    switch the brain (now: ${brainLabel()})`,
         '  Esc stops an answer · PgUp/PgDn scroll this area',
         '',
         ...Cmd.PROJECT_HELP,
@@ -454,6 +539,7 @@ async function main(argv, extra = {}) {
       bits.push(`screenshot ${clock(state.snapshot.at)}${state.snapshot.shot ? '' : state.snapshot.minimized ? ' (REKIH is minimized: text only)' : ' (no picture)'}`);
       bits.push(`every ${args.every} s`);
     }
+    if (isClaude() && i.usage) bits.push(i.usage);
     return bits.join(' · ') + (i.problem ? `\n\x1b[33m${i.problem}\x1b[0m` : '');
   }
 

@@ -1,7 +1,10 @@
 // Editor tabs: a file tree on the left, open files along the top, Monaco (VS Code's editor) below.
-// Files are shared between editor tabs (one model per file). Every 2 s open files are checked
-// against the disk: an unchanged buffer reloads quietly (so edits Claude Code or Codex make show
-// up), a buffer with unsaved changes gets a "changed on disk" bar instead.
+// Files are shared between editor tabs (one model per file). Every second open files are checked
+// against the disk, so edits Claude Code, Codex or Qwen make show up: only the changed lines are
+// replaced (the cursor and scroll stay) and are marked for a few seconds. With unsaved edits of
+// your own, the agent's changes are merged in when they touch other lines (src/renderer/linediff.js);
+// only when both changed the same lines does the "changed on disk" bar ask which to keep. Saving
+// takes in the disk's newer changes first, so a save never wipes out an agent's edit unseen.
 'use strict';
 
 const MONACO_BASE = new URL('../../node_modules/monaco-editor/min/vs', location.href).href;
@@ -23,6 +26,7 @@ function loadMonaco() {
             'editor.lineHighlightBackground': '#171b22', 'editorLineNumber.foreground': '#4b5260',
           },
         });
+        monacoApi = monaco;
         resolve(monaco);
       }, reject);
     };
@@ -34,19 +38,39 @@ function loadMonaco() {
 
 // ---------- shared file models ----------
 
-const docs = new Map(); // path -> { model, savedAlt, mtimeMs, users, conflict }
+const docs = new Map(); // path -> { model, savedAlt, mtimeMs, users, conflict, base }
+// base: the text last loaded from or saved to the disk (the common ancestor for merging).
+let monacoApi = null;
 
 function isDirty(doc) {
   return doc.model.getAlternativeVersionId() !== doc.savedAlt;
 }
 
-function languageFor(monaco, file) {
+// Extensions Monaco does not know, by what they really are.
+const EXTRA_LANGUAGES = {
+  '.csproj': 'xml', '.vbproj': 'xml', '.fsproj': 'xml', '.props': 'xml', '.targets': 'xml', '.resx': 'xml',
+  '.xaml': 'xml', '.config': 'xml', '.manifest': 'xml', '.nuspec': 'xml', '.settings': 'xml', '.runsettings': 'xml',
+  '.cshtml': 'razor', '.razor': 'razor', '.csx': 'csharp', '.gradle': 'java', '.kts': 'kotlin', '.mjs': 'javascript',
+  '.cjs': 'javascript', '.mts': 'typescript', '.cts': 'typescript', '.jsonc': 'json', '.env': 'ini', '.properties': 'ini',
+  '.editorconfig': 'ini', '.gitignore': 'ini', '.h': 'cpp', '.ino': 'cpp', '.sln': 'ini', '.psm1': 'powershell',
+};
+
+function languageFor(monaco, file, text) {
   const name = file.split(/[\\/]/).pop().toLowerCase();
   const ext = name.includes('.') ? '.' + name.split('.').pop() : '';
+  if (EXTRA_LANGUAGES[ext]) return EXTRA_LANGUAGES[ext];
+  if (EXTRA_LANGUAGES[name]) return EXTRA_LANGUAGES[name];
   for (const lang of monaco.languages.getLanguages()) {
     if ((lang.filenames || []).map((f) => f.toLowerCase()).includes(name)) return lang.id;
     if (ext && (lang.extensions || []).includes(ext)) return lang.id;
   }
+  // No known extension: look at the first line (#!/usr/bin/env node, <?xml, {...}).
+  const first = String(text || '').slice(0, 200).split('\n')[0];
+  const bang = /^#!.*\b(node|bash|sh|zsh|python3?|pwsh|ruby|perl)\b/.exec(first);
+  if (bang) return { node: 'javascript', bash: 'shell', sh: 'shell', zsh: 'shell', python: 'python', python3: 'python', pwsh: 'powershell', ruby: 'ruby', perl: 'perl' }[bang[1]];
+  if (/^\s*<(\?xml|Project\b)/.test(first)) return 'xml';
+  if (/^\s*<!doctype html|^\s*<html/i.test(first)) return 'html';
+  if (/^\s*[{[]\s*$|^\s*\{\s*"/.test(first)) return 'json';
   return 'plaintext';
 }
 
@@ -57,8 +81,8 @@ async function openDoc(monaco, file) {
   if (res.error) return { error: res.error };
   if (res.binary) return { error: 'This is a binary file, so it cannot be edited here.' };
   if (res.tooBig) return { error: `This file is ${(res.size / 1048576).toFixed(1)} MB; the editor opens files up to 5 MB.` };
-  const model = monaco.editor.createModel(res.text, languageFor(monaco, file), monaco.Uri.file(file));
-  doc = { model, savedAlt: model.getAlternativeVersionId(), mtimeMs: res.mtimeMs, users: 1, conflict: false };
+  const model = monaco.editor.createModel(res.text, languageFor(monaco, file, res.text), monaco.Uri.file(file));
+  doc = { model, savedAlt: model.getAlternativeVersionId(), mtimeMs: res.mtimeMs, users: 1, conflict: false, base: model.getValue() };
   docs.set(file, doc);
   return { doc };
 }
@@ -73,11 +97,21 @@ function releaseDoc(file) {
 async function saveDoc(file) {
   const doc = docs.get(file);
   if (!doc) return { ok: false };
-  const res = await window.ws.files.write(file, doc.model.getValue());
+  // Newer on disk (an agent wrote it since): take its changes in first, or stop if they clash.
+  const st = await window.ws.files.stat(file);
+  if (st && st.mtimeMs > doc.mtimeMs) {
+    await syncDoc(file);
+    if (doc.conflict) {
+      return { ok: false, error: 'the file changed on disk on the same lines you edited. Choose Reload from disk or Keep mine first.' };
+    }
+  }
+  const text = doc.model.getValue();
+  const res = await window.ws.files.write(file, text);
   if (res.ok) {
     doc.savedAlt = doc.model.getAlternativeVersionId();
     doc.mtimeMs = res.mtimeMs;
     doc.conflict = false;
+    doc.base = text;
   }
   if (window.logEvent) {
     const lines = doc.model.getLineCount();
@@ -92,24 +126,111 @@ async function reloadDoc(file) {
   if (!doc) return;
   const res = await window.ws.files.read(file);
   if (res.text == null) return;
-  doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text: res.text }], () => null);
+  applyEdits(doc, LineDiff.edits(doc.model.getValue(), sameEol(doc, res.text)));
   doc.savedAlt = doc.model.getAlternativeVersionId();
+  doc.mtimeMs = res.mtimeMs;
+  doc.conflict = false;
+  doc.base = doc.model.getValue();
+  EditorTab.refreshAll();
+}
+
+// "Keep mine": the disk's version becomes the base, so the next save (yours) wins on those lines,
+// and later agent edits elsewhere still merge.
+async function keepMine(file) {
+  const doc = docs.get(file);
+  if (!doc) return;
+  const res = await window.ws.files.read(file);
+  if (res.text != null) { doc.base = sameEol(doc, res.text); doc.mtimeMs = res.mtimeMs; }
+  doc.conflict = false;
+  EditorTab.refreshAll();
+}
+
+// The disk's text with the model's line endings, so a CRLF file does not differ on every line.
+function sameEol(doc, text) {
+  return text.replace(/\r?\n/g, doc.model.getEOL());
+}
+
+// Replaces only the changed ranges (cursor and scroll stay), then marks the new lines for a while.
+function applyEdits(doc, list) {
+  if (!list.length) return;
+  const m = doc.model;
+  m.pushStackElement();
+  m.pushEditOperations([], list.map((e) => {
+    const a = m.getPositionAt(e.start), b = m.getPositionAt(e.end);
+    return { range: { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column }, text: e.text };
+  }), () => null);
+  m.pushStackElement();
+  markChanged(doc, list);
+}
+
+function markChanged(doc, list) {
+  if (!monacoApi) return;
+  const lane = monacoApi.editor.OverviewRulerLane.Right;
+  const last = doc.model.getLineCount();
+  const decos = list.map((e) => {
+    const from = Math.min(last, e.line + 1);
+    const to = Math.min(last, Math.max(from, e.line + e.lines));
+    return {
+      range: { startLineNumber: from, startColumn: 1, endLineNumber: to, endColumn: 1 },
+      options: {
+        isWholeLine: true, className: e.lines ? 'agent-change' : 'agent-delete', linesDecorationsClassName: 'agent-change-gutter',
+        overviewRuler: { color: '#b48cff', position: lane }, minimap: { color: '#b48cff', position: 1 },
+      },
+    };
+  });
+  const ids = doc.model.deltaDecorations(doc.marks || [], decos);
+  doc.marks = ids;
+  clearTimeout(doc.markTimer);
+  doc.markTimer = setTimeout(() => { if (!doc.model.isDisposed()) doc.marks = doc.model.deltaDecorations(doc.marks || [], []); }, 6000);
+}
+
+// Takes in what changed on disk. Unchanged buffer: the changed lines are replaced. Unsaved edits:
+// merged when they touch other lines, else the "changed on disk" bar.
+async function syncDoc(file) {
+  const doc = docs.get(file);
+  if (!doc) return;
+  const res = await window.ws.files.read(file);
+  if (res.text == null || docs.get(file) !== doc) return;
+  const theirs = sameEol(doc, res.text);
+  const mine = doc.model.getValue();
+  const dirty = isDirty(doc);
+  if (theirs === mine) {
+    if (dirty) doc.savedAlt = doc.model.getAlternativeVersionId(); // the disk caught up with the editor
+  } else {
+    const r = LineDiff.merge3(doc.base, mine, theirs);
+    if (!r.ok) {
+      doc.conflictMtime = res.mtimeMs;
+      if (!doc.conflict) { doc.conflict = true; EditorTab.refreshAll(); }
+      return;
+    }
+    applyEdits(doc, r.edits);
+    if (!dirty) doc.savedAlt = doc.model.getAlternativeVersionId();
+    const lines = r.edits.map((e) => e.line + 1);
+    const where = lines.length === 1 ? `line ${lines[0]}` : `lines ${lines.slice(0, 4).join(', ')}${lines.length > 4 ? '…' : ''}`;
+    for (const t of EditorTab.all) if (t.tab.file === file) t.flash(`${baseName(file)} changed on disk: took in ${r.edits.length} change${r.edits.length === 1 ? '' : 's'} at ${where}${dirty ? ', merged with your unsaved edits' : ''}`);
+    if (window.logEvent) window.logEvent(`Editor took in ${r.edits.length} change(s) to ${file} from disk${dirty ? ' (merged with unsaved edits)' : ''}.`);
+  }
+  doc.base = theirs;
   doc.mtimeMs = res.mtimeMs;
   doc.conflict = false;
   EditorTab.refreshAll();
 }
 
+let syncing = false;
 setInterval(async () => {
-  for (const [file, doc] of docs) {
-    const st = await window.ws.files.stat(file);
-    if (!st || st.mtimeMs <= doc.mtimeMs) continue;
-    if (isDirty(doc)) {
-      if (!doc.conflict) { doc.conflict = true; EditorTab.refreshAll(); }
-    } else {
-      await reloadDoc(file);
+  if (syncing) return;
+  syncing = true;
+  try {
+    for (const [file, doc] of [...docs]) {
+      const st = await window.ws.files.stat(file);
+      if (!st || st.mtimeMs <= doc.mtimeMs) continue;
+      if (doc.conflict && st.mtimeMs <= (doc.conflictMtime || 0)) continue; // already asked about this one
+      await syncDoc(file);
     }
+  } finally {
+    syncing = false;
   }
-}, 2000);
+}, 1000);
 
 // ---------- the tab ----------
 
@@ -170,6 +291,9 @@ class EditorTab {
         scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 2, model: null,
       });
       this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => this.save());
+      // C# and Razor: Ctrl+Shift+B builds the file's project (dotnet build), F7 shows the form in VSMicro.
+      this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyB, () => this.buildCs());
+      this.editor.addCommand(monaco.KeyCode.F7, () => this.design());
       this.editor.onDidChangeCursorPosition(() => this.renderStatus());
       this.editor.onDidChangeModelContent(() => EditorTab.refreshAll());
     });
@@ -209,6 +333,23 @@ class EditorTab {
       if (window.logEvent && !quiet) window.logEvent(`Editor opened ${file}.`);
     }
     this.show(file);
+  }
+
+  // Opens a file with a search result selected: at = { line, col, len }.
+  async openAt(file, at) {
+    await this.open(file);
+    if (this.tab.file !== file || !this.editor) return;
+    this.editor.setSelection({ startLineNumber: at.line, startColumn: at.col, endLineNumber: at.line, endColumn: at.col + at.len });
+    this.editor.revealLineInCenter(at.line);
+  }
+
+  // What Find in files starts from: the selected text, else the word at the cursor.
+  searchSeed() {
+    const model = this.editor && this.editor.getModel();
+    if (!model) return { file: this.tab.file };
+    const picked = model.getValueInRange(this.editor.getSelection());
+    const word = model.getWordAtPosition(this.editor.getPosition());
+    return { file: this.tab.file, text: picked && !picked.includes('\n') ? picked : word ? word.word : '' };
   }
 
   show(file) {
@@ -261,6 +402,19 @@ class EditorTab {
     if (this.editor) this.editor.dispose();
   }
 
+  design() {
+    if (hasDesign(this.tab.file) && EditorTab.onDesign) EditorTab.onDesign(this.tab.file);
+  }
+
+  async buildCs() {
+    if (!hasDesign(this.tab.file)) return;
+    if (docs.get(this.tab.file) && isDirty(docs.get(this.tab.file))) await this.save();
+    this.flash('Building…');
+    const r = await window.ws.vsmicro.build(this.tab.file);
+    const first = (r.output || r.error || '').split(/\r?\n/).find((l) => /error/i.test(l)) || r.error || '';
+    this.flash(r.ok ? `Built ${baseName(r.project)}` : `Build failed: ${first.trim().slice(0, 200)}`);
+  }
+
   flash(text) {
     this.flashText = text;
     clearTimeout(this.flashTimer);
@@ -289,15 +443,19 @@ class EditorTab {
         return b;
       }),
     );
+    if (hasDesign(this.tab.file)) {
+      const sp = document.createElement('span');
+      sp.style.flex = '1';
+      this.strip.append(sp,
+        mkButton('Build', 'Build this C# project with dotnet (Ctrl+Shift+B)', () => this.buildCs(), 'ghost'),
+        mkButton('▣ Design', 'Show this form or component in VSMicro (F7)', () => this.design(), 'ghost'));
+    }
     const doc = this.tab.file && docs.get(this.tab.file);
     if (doc && doc.conflict) {
       this.bar.replaceChildren(
-        textSpan(`${baseName(this.tab.file)} changed on disk while you had unsaved edits.`),
+        textSpan(`${baseName(this.tab.file)} changed on disk on the same lines as your unsaved edits.`),
         mkButton('Reload from disk', 'Throw away your edits and load the file again', () => reloadDoc(this.tab.file), 'ghost'),
-        mkButton('Keep mine', 'Keep your edits; saving will overwrite the file', () => {
-          doc.conflict = false;
-          window.ws.files.stat(this.tab.file).then((st) => { if (st) doc.mtimeMs = st.mtimeMs; EditorTab.refreshAll(); });
-        }, 'ghost'),
+        mkButton('Keep mine', 'Keep your edits; saving will overwrite the file', () => keepMine(this.tab.file), 'ghost'),
       );
       this.bar.hidden = false;
     } else {
@@ -332,6 +490,9 @@ function textSpan(t) {
   s.textContent = t;
   return s;
 }
+
+// Files VSMicro can show: C# forms and Blazor components.
+function hasDesign(file) { return !!file && /\.(cs|razor)$/i.test(file); }
 
 function mkButton(text, title, onClick, cls = 'iconbtn') {
   const b = document.createElement('button');

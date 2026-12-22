@@ -40,6 +40,10 @@
             "node_modules/@lydell/**/*",
             "src/qwen/**/*",
             "src/overseer/**/*",
+            "src/vsmicro/helper/**/*",
+            "src/vsmicro/razor-helper/**/*",
+            "src/addons.js",
+            "src/dotnet.js",
             "src/renderer/layout.js",
             "src/renderer/termlog.js",
             "bin/**/*"

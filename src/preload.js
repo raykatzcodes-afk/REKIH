@@ -1,12 +1,13 @@
 // The only bridge between the page and the main process.
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('ws', {
   platform: process.platform,
   load: () => ipcRenderer.invoke('ws:load'),
   save: (workspace) => ipcRenderer.send('ws:save', workspace),
   saveNow: (workspace) => ipcRenderer.invoke('ws:saveNow', workspace),
+  openWindow: (folder, workspace) => ipcRenderer.invoke('ws:openWindow', folder, workspace),
   quit: () => ipcRenderer.send('app:quit'),
   reload: () => ipcRenderer.send('ui:reload'),
   reset: () => ipcRenderer.invoke('ws:reset'),
@@ -23,6 +24,19 @@ contextBridge.exposeInMainWorld('ws', {
     reveal: (file) => ipcRenderer.send('fs:reveal', file),
     expand: (p) => ipcRenderer.invoke('fs:expand', p),
     pickFolder: (start) => ipcRenderer.invoke('fs:pickFolder', start),
+    pickFile: (start, filters) => ipcRenderer.invoke('fs:pickFile', start, filters),
+    // The path of a file dropped from Windows Explorer (Finder): pages only get a File object.
+    pathFor: (file) => { try { return webUtils.getPathForFile(file) || null; } catch { return null; } },
+  },
+  search: {
+    files: (root, query, opts) => ipcRenderer.invoke('search:files', root, query, opts),
+    rootFor: (file, fallback) => ipcRenderer.invoke('search:rootFor', file, fallback),
+  },
+  vsmicro: {
+    render: (file) => ipcRenderer.invoke('vsmicro:render', file),
+    build: (file) => ipcRenderer.invoke('vsmicro:build', file),
+    assembly: (file) => ipcRenderer.invoke('vsmicro:assembly', file),
+    renderable: (file) => ipcRenderer.invoke('vsmicro:renderable', file),
   },
   openExternal: (url) => ipcRenderer.send('open:external', url),
   pipSources: () => ipcRenderer.invoke('pip:sources'),

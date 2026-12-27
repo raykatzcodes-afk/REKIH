@@ -167,9 +167,9 @@ const CSharp = (() => {
       triggerCharacters: ['.', ' ', '(', '<', '[', '#', ':', '~', '>', '"'],
       async provideCompletionItems(model, pos, ctx, token) {
         const typed = ctx.triggerKind === monaco.languages.CompletionTriggerKind.TriggerCharacter ? ctx.triggerCharacter : null;
-        const version = model.getVersionId();
         const r = await quiet(model, token, 'completion', { ...posOf(pos), trigger: typed }, 'completion');
-        if (!r || version !== model.getVersionId()) return { suggestions: [], incomplete: !!r };
+        // An answer that comes after more typing still counts: the editor filters it by what is there now.
+        if (!r) return { suggestions: [] };
         const range = { startLineNumber: pos.lineNumber, endLineNumber: pos.lineNumber, startColumn: Math.max(1, pos.column - r.back), endColumn: pos.column + r.ahead };
         return {
           incomplete: r.more,

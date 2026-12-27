@@ -207,7 +207,7 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.6);
 }
 .pip-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 12px 18px; border-bottom: 1px solid var(--line); font-weight: 600; }
-.pip-panel-body { overflow: auto; padding: 8px 18px 18px; color: var(--dim); }
+.pip-panel-body { overflow: auto; scrollbar-width: thin; scrollbar-color: #3a4150 transparent; padding: 8px 18px 18px; color: var(--dim); }
 .pip-section { margin: 14px 0 8px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
 .pip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .pip-card {
@@ -480,3 +480,13 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .settings-row .dim { font-size: 11px; margin-top: 2px; }
 .settings-row input[type=number], .settings-row select { height: 26px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
 .settings-row input[type=number] { width: 64px; }
+
+.keys-panel { width: min(900px, 94vw); height: min(720px, 88vh); display: flex; flex-direction: column; }
+.keys-find { margin: 12px 18px 4px; height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; outline: none; }
+.keys-find:focus { border-color: var(--accent); }
+.keys-body { flex: 1; }
+.keys-columns { columns: 2 340px; column-gap: 32px; }
+.keys-body section { break-inside: avoid; margin-bottom: 14px; }
+.keys-body h4 { margin: 10px 0 4px; color: var(--accent); font-size: 12px; }
+.keys-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; color: var(--text); }
+.keys-row kbd { margin-left: 5px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--dim); font: 11px inherit; font-family: inherit; white-space: nowrap; }

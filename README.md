@@ -112,7 +112,7 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   can still chat. The agent asks for a 32k context so thinking models don't lose the question.
 - **Terminals**: Ctrl+C copies selected text, Ctrl+V pastes, right-click copies or pastes. When a
   program exits, press Enter to start it again.
-- **Shortcuts**: Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+F find in files, Ctrl+Shift+P picture-in-picture.
+- **Shortcuts**: Shift+F1 (or bird menu → Shortcuts…) lists them all, with a search box. Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+F find in files, Ctrl+Shift+P picture-in-picture.
   These work everywhere. The others, such as Ctrl+P and F1, go to the terminal when you are typing in one.
 - Your layout is saved automatically. **Reset layout** brings back the default.
 

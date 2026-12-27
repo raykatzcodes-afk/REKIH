@@ -912,6 +912,7 @@ function showBirdMenu() {
     ['Git changes', () => changes.toggle(), { key: 'Ctrl+Shift+G' }],
     ['Picture-in-picture…', () => Pip.open(), { key: 'Ctrl+Shift+P' }],
     ['Settings…', () => Settings.open(), { key: 'Ctrl+,' }],
+    ['Shortcuts…', () => Shortcuts.open(), { key: 'Shift+F1' }],
     ['Local AI model…', showModelDialog, { title: `Which Ollama model the Qwen tabs use (now: ${safeModel(workspace.localModel)})` }],
     ['Reset layout…', resetLayout],
     '-',
@@ -1088,6 +1089,7 @@ Commands.add('View', [
   ['view.pip', 'Picture-in-picture…', 'Ctrl+Shift+P', () => Pip.toggle(), 'always'],
   ['view.wrap', 'Wrap long lines', 'Alt+Z', () => Settings.set({ wordWrap: !Settings.now.wordWrap }), 'editor'],
   ['view.settings', 'Settings…', 'Ctrl+,', () => Settings.open()],
+  ['view.shortcuts', 'Shortcuts…', 'Shift+F1', () => Shortcuts.open()],
   ['view.problems', 'Problems', 'Ctrl+Shift+M', () => Problems.toggle(currentEditor()), 'always', inEditor],
 ]);
 

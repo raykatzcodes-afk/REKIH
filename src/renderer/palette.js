@@ -134,7 +134,7 @@ const Palette = {
       const e = document.createElement('div');
       e.className = 'palette-row';
       e.append(mark('palette-name', r.text, r.hits), mark('palette-dim', r.dim || '', r.dimHits || []));
-      if (r.key) e.append(mark('palette-key', r.key, []));
+      if (r.key) e.append(mark('palette-key', Shortcuts.label(r.key, window.ws.platform === 'darwin'), []));
       e.addEventListener('pointerdown', (ev) => ev.preventDefault()); // keeps the keyboard in the box
       e.addEventListener('click', () => this.run(i));
       return e;

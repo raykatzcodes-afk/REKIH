@@ -75,7 +75,11 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   file to edit it.
 - **Find in files**: Ctrl+Shift+F searches every file of the project. It starts from the variable selected in
   VSMicro, or the word at the editor's cursor, and looks in the repository or solution that file belongs to
-  (what `.gitignore` leaves out is skipped). Click a result to open it at that line.
+  (what `.gitignore` leaves out is skipped). Click a result to open it at that line. `ab|` matches whole
+  words, `Aa` upper and lower case, `.*` a regular expression, and "Only in files" narrows it (`*.cs, !*.Designer.cs`).
+- **Replace in files**: Ctrl+Shift+H. **Replace…** lists every line that will change, before and after, with a
+  tick box for each file; nothing is written until you press **Replace** there, and **Undo** in the status
+  line puts it back. This replaces text. To rename something in C#, use F2 instead.
 - **Go to file (Ctrl+P)**: type part of a name (`msf` finds `MainStationForm.cs`), or `Main.cs:40` for a
   line. In the same box, `>` runs a command, `:` goes to a line and `#` finds a C# class or member.
 - **Command palette (F1)**: every command of REKIH and of the editor, with its shortcut. (Ctrl+Shift+P

@@ -906,7 +906,8 @@ function showBirdMenu() {
     ['Command palette…', () => Palette.open('>'), { key: 'F1' }],
     ['New terminal', () => newTerminal(), { key: 'Ctrl+Shift+T' }],
     ['Files', () => explorer.toggle(), { key: 'Ctrl+Shift+E' }],
-    ['Find in files…', findInFiles, { key: 'Ctrl+Shift+F' }],
+    ['Find in files…', () => findInFiles(), { key: 'Ctrl+Shift+F' }],
+    ['Replace in files…', () => findInFiles(true), { key: 'Ctrl+Shift+H' }],
     ['Picture-in-picture…', () => Pip.open(), { key: 'Ctrl+Shift+P' }],
     ['Local AI model…', showModelDialog, { title: `Which Ollama model the Qwen tabs use (now: ${safeModel(workspace.localModel)})` }],
     ['Reset layout…', resetLayout],
@@ -1001,13 +1002,13 @@ function renderProject() {
 
 // Ctrl+Shift+F: starts from the variable selected in VSMicro, or the word at the editor's cursor or
 // selected in a terminal, in whichever tab was used last.
-function findInFiles() {
+function findInFiles(replace = false) {
   const r = lastPane && activeRun(lastPane);
   let seed = {};
   if (r && r.vsmicro) seed = r.vsmicro.searchSeed();
   else if (r && r.editor) seed = r.editor.searchSeed();
   else if (r && r.term) { const s = r.term.getSelection().trim(); if (s && !s.includes('\n')) seed = { text: s }; }
-  search.open(seed);
+  search.open(seed, replace);
 }
 
 // The editor tab in use: the one typed in last if it is on screen, else any on screen.
@@ -1024,6 +1025,16 @@ function currentEditor() {
 const inEditor = { when: () => !!currentEditor() };
 const withFile = { when: () => { const t = currentEditor(); return !!(t && t.editor && t.tab.file); } };
 const withCs = { when: () => { const t = currentEditor(); return !!(t && t.editor && CSharp.isCs(t.tab.file)); } };
+// An editor tab to show something in: the one in use, else one brought forward, else a new one.
+async function anyEditor() {
+  if (currentEditor()) return currentEditor();
+  const r = [...tabs.values()].find((x) => x.editor);
+  if (r) activate(r.pane, r.pane.node.tabs.indexOf(r.tab));
+  else addTab(targetPane(), { title: 'Editor', kind: 'editor', root: explorer.tree.root, files: [] });
+  const tab = (r || [...tabs.values()].find((x) => x.editor)).editor;
+  await tab.ready;
+  return tab;
+}
 // Runs one of Monaco's own actions in the editor in use.
 const act = (id) => () => { const t = currentEditor(); if (t && t.editor) { t.editor.focus(); t.editor.trigger('rekih', id); } };
 
@@ -1058,6 +1069,7 @@ Commands.add('View', [
   ['view.terminal', 'New terminal', 'Ctrl+Shift+T', () => newTerminal(), 'always'],
   ['view.files', 'Files', 'Ctrl+Shift+E', () => explorer.toggle(), 'always'],
   ['view.find', 'Find in files…', 'Ctrl+Shift+F', () => findInFiles(), 'always'],
+  ['view.replace', 'Replace in files…', 'Ctrl+Shift+H', () => findInFiles(true), 'always'],
   ['view.pip', 'Picture-in-picture…', 'Ctrl+Shift+P', () => Pip.toggle(), 'always'],
   ['view.problems', 'Problems', 'Ctrl+Shift+M', () => Problems.toggle(currentEditor()), 'always', inEditor],
 ]);
@@ -1099,9 +1111,9 @@ async function start() {
     openInEditor,
     openInVsMicro,
     openTerminal: (folder) => newTerminal(folder),
-    find: findInFiles,
+    find: () => findInFiles(),
   });
-  search = new SearchPanel(explorer, { openAt: (file, hit) => openInEditor(file, null, hit), fallbackRoot: () => workspace.project || explorer.tree.root });
+  search = new SearchPanel(explorer, { openAt: (file, hit) => openInEditor(file, null, hit), fallbackRoot: () => workspace.project || explorer.tree.root, editor: anyEditor });
   renderProject();
   document.getElementById('reset').addEventListener('click', resetLayout);
   document.getElementById('birdmenu').addEventListener('click', showBirdMenu);

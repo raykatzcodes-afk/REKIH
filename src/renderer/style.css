@@ -441,3 +441,5 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .palette-dim { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: 11px; }
 .palette-key { flex: none; color: var(--dim); font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
 .palette-empty { padding: 8px 10px; color: var(--dim); }
+
+.sr-more { padding-top: 0; }

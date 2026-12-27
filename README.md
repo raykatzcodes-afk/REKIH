@@ -91,6 +91,11 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   replaced (your cursor and scroll stay) and they glow purple for a few seconds. With unsaved edits of
   your own the agent's changes are merged in; only edits to the same lines bring up Reload or Keep mine,
   and saving first takes in the disk's newer changes, so a save never wipes out an agent's edit.
+- **Git changes**: Ctrl+Shift+G (or `±` in the Files drawer) lists what changed since the last commit, with the
+  branch. Click a file to compare it with the last commit; the right side is the open file, so you can edit it
+  there. `+` stages a file, `−` unstages it, and **Commit** commits what is staged. REKIH never pushes, pulls,
+  switches branches or discards changes. In the editor, lines added (green), changed (blue) and removed (red)
+  since the last commit are marked beside the line numbers; Alt+F3 and Shift+Alt+F3 go through them.
 - **Picture-in-picture**: the picture icon (or Ctrl+Shift+P) shows another window (music, a game)
   or one of your tabs in a small box at the bottom right. Drag its title bar to move it, its
   top-left corner to resize it.

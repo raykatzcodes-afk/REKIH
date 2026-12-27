@@ -37,6 +37,13 @@ contextBridge.exposeInMainWorld('ws', {
     apply: (files) => ipcRenderer.invoke('edits:apply', files),
     undo: (id) => ipcRenderer.invoke('edits:undo', id),
   },
+  git: {
+    status: (p) => ipcRenderer.invoke('git:status', p),
+    show: (file, at, from) => ipcRenderer.invoke('git:show', file, at, from),
+    stage: (root, files) => ipcRenderer.invoke('git:stage', root, files),
+    unstage: (root, files) => ipcRenderer.invoke('git:unstage', root, files),
+    commit: (root, message) => ipcRenderer.invoke('git:commit', root, message),
+  },
   csharp: {
     ask: (method, params, key) => ipcRenderer.invoke('csharp:ask', method, params, key),
     restore: (file) => ipcRenderer.invoke('csharp:restore', file),

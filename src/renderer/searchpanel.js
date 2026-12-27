@@ -72,6 +72,7 @@ class SearchPanel {
   // seed: { text, file } from the tab in use; without a text the last search stays.
   async open(seed = {}, replace = false) {
     this.drawer.show();
+    this.drawer.el.classList.remove('changes');
     this.drawer.el.classList.add('searching');
     this.root = await window.ws.search.rootFor(seed.file || null, this.hooks.fallbackRoot());
     if (seed.text) { this.regex = false; this.input.value = seed.text; this.word = /^[\p{L}\p{N}_]+$/u.test(seed.text); this.sync(); }

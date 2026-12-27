@@ -19,6 +19,7 @@ let saveTimer = null;
 let lastPane = null; // the pane last clicked or typed in: new terminals and opened files go there
 let explorer = null;
 let search = null; // Find in files, inside the explorer drawer
+let changes = null; // Git changes, in the same drawer
 
 const TERM_THEME = {
   background: '#0f1115', foreground: '#d7dae0', cursor: '#4fd1a5', cursorAccent: '#0f1115',
@@ -908,6 +909,7 @@ function showBirdMenu() {
     ['Files', () => explorer.toggle(), { key: 'Ctrl+Shift+E' }],
     ['Find in files…', () => findInFiles(), { key: 'Ctrl+Shift+F' }],
     ['Replace in files…', () => findInFiles(true), { key: 'Ctrl+Shift+H' }],
+    ['Git changes', () => changes.toggle(), { key: 'Ctrl+Shift+G' }],
     ['Picture-in-picture…', () => Pip.open(), { key: 'Ctrl+Shift+P' }],
     ['Local AI model…', showModelDialog, { title: `Which Ollama model the Qwen tabs use (now: ${safeModel(workspace.localModel)})` }],
     ['Reset layout…', resetLayout],
@@ -1058,6 +1060,12 @@ Commands.add('C#', [
   ['cs.build', 'Build project', 'Ctrl+Shift+B', () => currentEditor().buildCs(), 'shown', withCs],
   ['cs.design', 'Show in VSMicro', 'F7', () => currentEditor().design(), 'shown', withCs],
 ]);
+Commands.add('Git', [
+  ['git.changes', 'Git changes', 'Ctrl+Shift+G', () => changes.toggle(), 'always'],
+  ['git.diff', 'Compare file with last commit', '', () => { const t = currentEditor(); DiffView.show(t, { file: t.tab.file }); }, 'app', withFile],
+  ['git.next', 'Go to next change', 'Alt+F3', () => GitMarks.step(currentEditor(), 1), 'editor', withFile],
+  ['git.prev', 'Go to previous change', 'Shift+Alt+F3', () => GitMarks.step(currentEditor(), -1), 'editor', withFile],
+]);
 Commands.add('File', [
   ['file.save', 'Save', 'Ctrl+S', () => currentEditor().save(), 'shown', withFile],
   ['file.saveAll', 'Save all', '', saveAll, 'app', inEditor],
@@ -1112,8 +1120,13 @@ async function start() {
     openInVsMicro,
     openTerminal: (folder) => newTerminal(folder),
     find: () => findInFiles(),
+    changes: () => changes.toggle(),
   });
   search = new SearchPanel(explorer, { openAt: (file, hit) => openInEditor(file, null, hit), fallbackRoot: () => workspace.project || explorer.tree.root, editor: anyEditor });
+  changes = new ChangesPanel(explorer, {
+    root: () => W.search.rootFor((currentEditor() || { tab: {} }).tab.file || null, workspace.project || explorer.tree.root),
+    diff: async (c) => DiffView.show(await anyEditor(), c),
+  });
   renderProject();
   document.getElementById('reset').addEventListener('click', resetLayout);
   document.getElementById('birdmenu').addEventListener('click', showBirdMenu);

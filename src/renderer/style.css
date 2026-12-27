@@ -443,3 +443,32 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .palette-empty { padding: 8px 10px; color: var(--dim); }
 
 .sr-more { padding-top: 0; }
+
+/* ---------- Git: marks, the Changes list, comparing ---------- */
+.monaco-editor .git-add, .monaco-editor .git-mod, .monaco-editor .git-del { width: 3px !important; margin-left: 5px; }
+.monaco-editor .git-add { background: #4fd1a5; }
+.monaco-editor .git-mod { background: #7aa2f7; }
+.monaco-editor .git-del { box-sizing: border-box; background: none; border-bottom: 3px solid #f07178; width: 9px !important; }
+.monaco-editor .git-del.git-top { border-bottom: 0; border-top: 3px solid #f07178; }
+.gp { display: none; flex-direction: column; flex: 1; min-height: 0; }
+#explorer.changes .gp { display: flex; }
+#explorer.open.changes { position: relative; box-shadow: none; flex: none; } /* beside the panes: both versions stay in view */
+#explorer.changes > :not(.gp, .ex-resizer) { display: none; }
+.gp-branch { color: var(--accent); font-size: 11px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-bar { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; align-items: flex-end; }
+.gp-message { flex: none; width: 100%; height: 52px; padding: 5px 8px; resize: vertical; }
+.gp-bar button:disabled { opacity: .45; cursor: default; }
+.gp-section { display: flex; align-items: center; padding: 6px 8px 2px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--dim); }
+.gp-section .iconbtn { margin-left: auto; }
+.gp-row { display: flex; align-items: center; gap: 7px; height: 23px; padding: 0 8px 0 12px; cursor: pointer; white-space: nowrap; }
+.gp-row:hover { background: #1b2029; }
+.gp-row.sel { background: #1d2a27; }
+.gp-row .dim { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.gp-kind { flex: none; width: 12px; font-weight: 600; color: #7aa2f7; }
+.gp-row.new .gp-kind, .gp-row.added .gp-kind { color: var(--accent); }
+.gp-row.deleted .gp-kind, .gp-row.conflict .gp-kind { color: var(--danger); }
+.gp-row.deleted .gp-name { text-decoration: line-through; }
+.diffview { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: #0f1115; }
+.diff-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.diff-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-box { flex: 1; min-height: 0; }

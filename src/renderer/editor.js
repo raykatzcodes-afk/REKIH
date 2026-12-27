@@ -326,11 +326,7 @@ class EditorTab {
     // open() must not wait for `ready`: reopening the saved files calls open(), which would wait on itself.
     this.created = loadMonaco().then((monaco) => {
       this.monaco = monaco;
-      this.editor = monaco.editor.create(this.surface, {
-        theme: 'aiws', automaticLayout: true, fontSize: 13, minimap: { enabled: true },
-        fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, Menlo, monospace',
-        scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 2, model: null,
-      });
+      this.editor = monaco.editor.create(this.surface, { ...this.editorOptions(), model: null });
       this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => this.save());
       // C# and Razor: Ctrl+Shift+B builds the file's project (dotnet build), F7 shows the form in VSMicro.
       this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyB, () => this.buildCs());
@@ -347,6 +343,14 @@ class EditorTab {
       .then(() => { if (saved.file && tab.files.includes(saved.file)) this.show(saved.file); })
       .catch((err) => { this.empty.textContent = `The editor could not start: ${err.message}`; });
     this.render();
+  }
+
+  editorOptions() {
+    return {
+      theme: 'aiws', automaticLayout: true, fontSize: 13, minimap: { enabled: true },
+      fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, Menlo, monospace',
+      scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 2,
+    };
   }
 
   async setRoot(p) {
@@ -412,6 +416,7 @@ class EditorTab {
   show(file) {
     const doc = docs.get(file);
     if (!doc || !this.editor) return;
+    DiffView.close(this);
     if (this.tab.file && this.editor.getModel()) this.viewStates.set(this.tab.file, this.editor.saveViewState());
     this.tab.file = file;
     this.showing = true;
@@ -433,6 +438,7 @@ class EditorTab {
         !confirm(`${baseName(file)} has unsaved changes. Close it anyway?`)) return;
     const i = this.tab.files.indexOf(file);
     if (i < 0) return;
+    DiffView.close(this);
     this.tab.files.splice(i, 1);
     this.viewStates.delete(file);
     if (this.tab.file === file) {
@@ -458,6 +464,7 @@ class EditorTab {
 
   dispose() {
     EditorTab.all.delete(this);
+    DiffView.close(this);
     for (const f of this.tab.files) releaseDoc(f);
     if (EditorTab.last === this) EditorTab.last = null;
     if (this.editor) this.editor.dispose();

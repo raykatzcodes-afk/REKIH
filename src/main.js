@@ -19,6 +19,7 @@ const { createVsMicro } = require('./vsmicro/host');
 const { snapshot } = require('./vsmicro/snapshot');
 const { createCsharp } = require('./csharp/host');
 const edits = require('./edits');
+const git = require('./git');
 
 // The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
 // outside the app archive (asarUnpack), where a plain Node can run it.
@@ -275,6 +276,11 @@ ipcMain.handle('csharp:restore', (_e, file) => cs().restore(path.normalize(file)
 ipcMain.on('csharp:text', (_e, file, text) => cs().setText(path.normalize(file), text));
 ipcMain.handle('edits:apply', (_e, files) => edits.applyToFiles(files));
 ipcMain.handle('edits:undo', (_e, id) => edits.undo(id));
+ipcMain.handle('git:status', (_e, p) => git.status(expandHome(p)));
+ipcMain.handle('git:show', (_e, file, at, from) => git.show(file, at === '' ? '' : 'HEAD', from));
+ipcMain.handle('git:stage', (_e, root, files) => git.stage(root, files));
+ipcMain.handle('git:unstage', (_e, root, files) => git.unstage(root, files));
+ipcMain.handle('git:commit', (_e, root, message) => git.commit(root, message));
 
 // ---------- VSMicro: WinForms and Blazor previews ----------
 const vsm = () => vsmicro || (vsmicro = createVsMicro(app.getPath('userData'), { snapshot }));

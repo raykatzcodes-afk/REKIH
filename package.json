@@ -49,6 +49,15 @@
             "src/renderer/termlog.js",
             "bin/**/*"
         ],
+        "extraResources": [
+            {
+                "from": "src",
+                "to": "app.asar.unpacked/src",
+                "filter": [
+                    "**/*.csproj"
+                ]
+            }
+        ],
         "win": {
             "target": [
                 "nsis"

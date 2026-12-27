@@ -416,11 +416,12 @@ static class Features
         var typed = text.ToString(TextSpan.FromBounds(list.Span.Start, Math.Max(list.Span.Start, at.Pos)));
         var items = new List<object>();
         int complex = 0;
-        bool more = false;
+        bool more = false, member = list.Span.Start > 0 && text[list.Span.Start - 1] == '.';
         for (int i = 0; i < list.ItemsList.Count; i++)
         {
             var it = list.ItemsList[i];
             if (typed.Length > 0 && !Loosely(typed, it.FilterText)) continue;
+            if (member && it.Tags.Contains("Snippet")) continue; // `x.for`: in the way of the members
             if (items.Count >= 1500) { more = true; break; }
             string insert = it.Properties.TryGetValue("InsertionText", out var t) ? t : it.DisplayText;
             Edit edit = null; int? caret = null;

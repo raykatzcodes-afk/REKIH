@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { DOTNET, buildHelper, newestSdk } = require('../dotnet');
+const { DOTNET, buildHelper, newestSdk, run, tail } = require('../dotnet');
 
 const SRC = path.join(__dirname, 'helper').replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
 const SOURCES = ['Program.cs', 'CodeBase.cs', 'Features.cs', 'Actions.cs', 'RekihCSharp.csproj'];
@@ -149,9 +149,17 @@ function createCsharp(dataDir, { onEvent = () => {}, build = null, idleMs = IDLE
     });
   }
 
+  // `dotnet restore` for the file's solution or project; the helper notices and loads it again.
+  async function restore(file) {
+    const target = targetOf(file);
+    if (!target || /\.cs$/i.test(target)) return { ok: false, error: 'No project found above this file.' };
+    const r = await run(DOTNET, ['restore', target, '--nologo', '-v', 'q'], { timeout: 600000, cwd: path.dirname(target) });
+    return r.code === 0 ? { ok: true } : { ok: false, error: tail(r.stdout + r.stderr, 3) };
+  }
+
   function stop() { for (const h of [...running.values()]) h.end('REKIH is closing.'); }
 
-  return { ask, setText, targetOf, stop, running };
+  return { ask, setText, restore, targetOf, stop, running };
 }
 
 module.exports = { createCsharp, targetFor };

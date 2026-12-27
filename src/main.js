@@ -270,6 +270,7 @@ ipcMain.handle('fs:pickFile', async (e, start, filters) => {
 let csharp = null;
 const cs = () => csharp || (csharp = createCsharp(app.getPath('userData'), { onEvent: (target, state) => sendAll('csharp:state', target, state) }));
 ipcMain.handle('csharp:ask', (e, method, params, key) => cs().ask(String(method), { ...params, file: path.normalize(params.file) }, key && `${e.sender.id}:${key}`));
+ipcMain.handle('csharp:restore', (_e, file) => cs().restore(path.normalize(file)));
 ipcMain.on('csharp:text', (_e, file, text) => cs().setText(path.normalize(file), text));
 ipcMain.handle('edits:apply', (_e, files) => edits.applyToFiles(files));
 ipcMain.handle('edits:undo', (_e, id) => edits.undo(id));

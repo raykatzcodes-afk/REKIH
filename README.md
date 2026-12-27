@@ -266,6 +266,11 @@ code model, not from searching text.
   In `.cs` files only.
 - **Format the file (Shift+Alt+F)**, following the project's `.editorconfig`. In `.cs` files only.
 
+- **Errors and warnings** are underlined as you type, before any build. The status line counts them;
+  click it, or press **Ctrl+Shift+M**, for the **Problems** panel: every problem in the whole project, and
+  a click goes to the line. F8 goes to the next one in the file. Problems Monaco finds in open JavaScript,
+  TypeScript, JSON and CSS files are listed too.
+
 What gets loaded is the solution above the file that lists its project, else the project. A `.cs` file
 outside any project works on its own, as `dotnet run file.cs` would run it. Unsaved text counts, and so do
 changes agents make on disk.
@@ -273,7 +278,8 @@ changes agents make on disk.
 - Needs the .NET SDK. The helper (`src/csharp/helper`) is built once, the first time, into REKIH's data
   folder. It uses the Roslyn that comes with the SDK, so nothing is downloaded. It stops after 20 minutes
   without use.
-- A project whose packages were never restored needs **Build** once, or `dotnet restore`.
+- A project whose packages were never restored can't be checked; the Problems panel then has a
+  **Restore packages** button (`dotnet restore`).
 - A component named after its `.razor` file can't be renamed this way, and names inside strings and
   comments are left alone.
 - Loading a project evaluates its build files, as Visual Studio does, so only open projects you trust.

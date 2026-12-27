@@ -52,7 +52,7 @@ static class Actions
                 catch (OperationCanceledException) { throw; }
                 catch { /* this fix does not work here */ }
             }
-        return found;
+        return found.OrderBy(a => a.Title.StartsWith("using ") ? 0 : 1).ToList(); // the usual one first
     }
 
     public static async Task<object> List(CodeBase code, Solution sol, Document doc, int pos, CancellationToken stop)

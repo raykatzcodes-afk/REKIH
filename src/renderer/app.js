@@ -1008,6 +1008,13 @@ function findInFiles() {
   search.open(seed);
 }
 
+// The editor tab in use: the one typed in last if it is on screen, else any on screen.
+function currentEditor() {
+  const shown = [...tabs.values()].filter((r) => r.editor && r.el.classList.contains('shown'));
+  const r = shown.find((x) => x.editor === EditorTab.last) || shown.find((x) => x.pane === lastPane) || shown[0];
+  return r ? r.editor : null;
+}
+
 // Shortcuts that work everywhere, even while a terminal has the keyboard (capture phase runs first).
 function onShortcut(e) {
   const mod = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey;
@@ -1017,6 +1024,7 @@ function onShortcut(e) {
   else if (key === 'e') explorer.toggle();
   else if (key === 'f') findInFiles();
   else if (key === 'p') Pip.toggle();
+  else if (key === 'm' && currentEditor()) Problems.toggle(currentEditor());
   else return;
   e.preventDefault();
   e.stopPropagation();

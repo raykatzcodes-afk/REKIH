@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('ws', {
   },
   csharp: {
     ask: (method, params, key) => ipcRenderer.invoke('csharp:ask', method, params, key),
+    restore: (file) => ipcRenderer.invoke('csharp:restore', file),
     text: (file, text) => ipcRenderer.send('csharp:text', file, text),
     onState: (cb) => ipcRenderer.on('csharp:state', (_e, target, state) => cb(target, state)),
   },

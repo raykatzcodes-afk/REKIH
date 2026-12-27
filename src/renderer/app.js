@@ -902,6 +902,8 @@ function showBirdMenu() {
     ['All projects (~/Projects)', () => (workspace.project ? openProjectWindow(ALL_PROJECTS) : null), { current: !workspace.project, title: 'Opens in a new window' }],
     ...(recent.length ? ['-', ['Recent projects'], ...recent] : []),
     '-',
+    ['Go to file…', () => Palette.open(), { key: 'Ctrl+P' }],
+    ['Command palette…', () => Palette.open('>'), { key: 'F1' }],
     ['New terminal', () => newTerminal(), { key: 'Ctrl+Shift+T' }],
     ['Files', () => explorer.toggle(), { key: 'Ctrl+Shift+E' }],
     ['Find in files…', findInFiles, { key: 'Ctrl+Shift+F' }],
@@ -1015,19 +1017,71 @@ function currentEditor() {
   return r ? r.editor : null;
 }
 
-// Shortcuts that work everywhere, even while a terminal has the keyboard (capture phase runs first).
-function onShortcut(e) {
-  const mod = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey;
-  if (!mod) return;
-  const key = e.key.toLowerCase();
-  if (key === 't') newTerminal();
-  else if (key === 'e') explorer.toggle();
-  else if (key === 'f') findInFiles();
-  else if (key === 'p') Pip.toggle();
-  else if (key === 'm' && currentEditor()) Problems.toggle(currentEditor());
-  else return;
-  e.preventDefault();
-  e.stopPropagation();
+// ---------- commands ----------
+// One table for the keyboard, the command palette and the shortcuts list (commands.js). 'always' keys
+// work even while a terminal has the keyboard; the rest leave a terminal its own keys.
+
+const inEditor = { when: () => !!currentEditor() };
+const withFile = { when: () => { const t = currentEditor(); return !!(t && t.editor && t.tab.file); } };
+const withCs = { when: () => { const t = currentEditor(); return !!(t && t.editor && CSharp.isCs(t.tab.file)); } };
+// Runs one of Monaco's own actions in the editor in use.
+const act = (id) => () => { const t = currentEditor(); if (t && t.editor) { t.editor.focus(); t.editor.trigger('rekih', id); } };
+
+Commands.add('Go', [
+  ['go.file', 'Go to file…', 'Ctrl+P', () => Palette.open()],
+  ['go.command', 'Command palette…', 'F1', () => Palette.open('>'), 'app', { hidden: true }],
+  ['go.line', 'Go to line…', 'Ctrl+G', () => Palette.open(':'), 'app', withFile],
+  ['go.symbol', 'Go to symbol in file…', 'Ctrl+Shift+O', act('editor.action.quickOutline'), 'shown', withFile],
+  ['go.symbols', 'Go to C# symbol in project…', 'Ctrl+T', () => Palette.open('#')],
+  ['go.definition', 'Go to definition', 'F12', act('editor.action.revealDefinition'), 'shown', withFile],
+  ['go.back', 'Go back', 'Alt+ArrowLeft', () => goPlace(places.back())],
+  ['go.forward', 'Go forward', 'Alt+ArrowRight', () => goPlace(places.forward())],
+  ['go.problem', 'Go to next problem in project', '', () => Problems.next(currentEditor()), 'app', inEditor],
+]);
+Commands.add('C#', [
+  ['cs.rename', 'Rename symbol', 'F2', act('editor.action.rename'), 'shown', withFile],
+  ['cs.references', 'Find all references', 'Shift+F12', () => CSharp.references(currentEditor()), 'shown', withCs],
+  ['cs.implementations', 'Go to implementations and overrides', 'Ctrl+F12', () => CSharp.definition(currentEditor(), 'implementations'), 'shown', withCs],
+  ['cs.fix', 'Quick fix', 'Ctrl+.', act('editor.action.quickFix'), 'shown', withFile],
+  ['cs.format', 'Format file', 'Shift+Alt+F', act('editor.action.formatDocument'), 'shown', withFile],
+  ['cs.build', 'Build project', 'Ctrl+Shift+B', () => currentEditor().buildCs(), 'shown', withCs],
+  ['cs.design', 'Show in VSMicro', 'F7', () => currentEditor().design(), 'shown', withCs],
+]);
+Commands.add('File', [
+  ['file.save', 'Save', 'Ctrl+S', () => currentEditor().save(), 'shown', withFile],
+  ['file.saveAll', 'Save all', '', saveAll, 'app', inEditor],
+  ['file.close', 'Close file', 'Ctrl+W', () => { const t = currentEditor(); if (t && t.tab.file) t.close(t.tab.file); }, 'editor'],
+  ['file.next', 'Next open file', 'Ctrl+Tab', () => currentEditor().cycle(1), 'editor', withFile],
+  ['file.prev', 'Previous open file', 'Ctrl+Shift+Tab', () => currentEditor().cycle(-1), 'editor', withFile],
+]);
+Commands.add('View', [
+  ['view.terminal', 'New terminal', 'Ctrl+Shift+T', () => newTerminal(), 'always'],
+  ['view.files', 'Files', 'Ctrl+Shift+E', () => explorer.toggle(), 'always'],
+  ['view.find', 'Find in files…', 'Ctrl+Shift+F', () => findInFiles(), 'always'],
+  ['view.pip', 'Picture-in-picture…', 'Ctrl+Shift+P', () => Pip.toggle(), 'always'],
+  ['view.problems', 'Problems', 'Ctrl+Shift+M', () => Problems.toggle(currentEditor()), 'always', inEditor],
+]);
+
+async function saveAll() {
+  const { docs, isDirty, saveDoc } = window.EditorDocs;
+  let n = 0;
+  for (const [file, doc] of docs) if (isDirty(doc) && (await saveDoc(file)).ok) n++;
+  const left = [...docs.values()].filter(isDirty).length;
+  const t = currentEditor();
+  if (t) t.flash(left ? `${left} file${left === 1 ? '' : 's'} could not be saved.` : n ? `Saved ${n} file${n === 1 ? '' : 's'}.` : 'Everything is saved already.');
+}
+
+// Back and forward: one history for all editor tabs of the window.
+const places = new NavHistory();
+let travelling = false;
+EditorTab.onPlace = (_tab, place) => {
+  if (!travelling) places.visit(place);
+  workspace.recentFiles = [place.file].concat((workspace.recentFiles || []).filter((f) => f !== place.file)).slice(0, 30);
+};
+async function goPlace(p) {
+  if (!p) return;
+  travelling = true;
+  try { await openInEditor(p.file, null, { line: p.line, col: p.col, len: 0 }); } finally { travelling = false; }
 }
 
 async function start() {
@@ -1055,7 +1109,14 @@ async function start() {
   document.getElementById('newterm').addEventListener('click', () => newTerminal());
   document.getElementById('pipbtn').addEventListener('click', () => Pip.toggle());
   Pip.init();
-  window.addEventListener('keydown', onShortcut, true);
+  Palette.init({
+    root: () => W.search.rootFor((currentEditor() || { tab: {} }).tab.file || null, workspace.project || explorer.tree.root),
+    open: (file, at) => openInEditor(file, null, at),
+    recent: () => workspace.recentFiles || [],
+    editor: currentEditor,
+    csFile: () => { const t = currentEditor(); return (t && [t.tab.file, ...t.tab.files].find(CSharp.isCs)) || [...window.EditorDocs.docs.keys()].find(CSharp.isCs); },
+  });
+  window.addEventListener('keydown', Commands.onKey, true);
   // The drawer pushes the panes over when pinned; terminals refit to the new width.
   new ResizeObserver(() => { for (const r of tabs.values()) fitTerm(r); }).observe(document.getElementById('workspace'));
   W.onReset(resetLayout);

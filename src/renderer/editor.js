@@ -337,7 +337,7 @@ class EditorTab {
       this.editor.addCommand(monaco.KeyCode.F7, () => this.design());
       for (const f of EditorTab.setups) f(this, monaco);
       this.editor.onDidFocusEditorText(() => { EditorTab.last = this; });
-      this.editor.onDidChangeCursorPosition(() => this.renderStatus());
+      this.editor.onDidChangeCursorPosition(() => { this.renderStatus(); this.notePlace(); });
       this.editor.onDidChangeModelContent(() => EditorTab.refreshAll());
     });
     const saved = { files: tab.files.slice(), file: tab.file };
@@ -388,6 +388,18 @@ class EditorTab {
     this.editor.revealLineInCenter(at.line);
   }
 
+  // For Back and Forward. A file just being shown counts once its cursor is where it was.
+  notePlace() {
+    const pos = this.editor && this.editor.getModel() && this.editor.getPosition();
+    if (pos && this.tab.file && !this.showing && EditorTab.onPlace) EditorTab.onPlace(this, { file: this.tab.file, line: pos.lineNumber, col: pos.column });
+  }
+
+  // The next file along the top (by: 1) or the one before (-1).
+  cycle(by) {
+    const { files, file } = this.tab;
+    if (files.length > 1) this.show(files[(files.indexOf(file) + by + files.length) % files.length]);
+  }
+
   // What Find in files starts from: the selected text, else the word at the cursor.
   searchSeed() {
     const model = this.editor && this.editor.getModel();
@@ -402,9 +414,12 @@ class EditorTab {
     if (!doc || !this.editor) return;
     if (this.tab.file && this.editor.getModel()) this.viewStates.set(this.tab.file, this.editor.saveViewState());
     this.tab.file = file;
+    this.showing = true;
     this.editor.setModel(doc.model);
     const vs = this.viewStates.get(file);
     if (vs) this.editor.restoreViewState(vs);
+    this.showing = false;
+    this.notePlace();
     this.empty.hidden = true;
     this.editor.focus();
     if (this.tree.selected !== file) this.tree.markSelected(file);

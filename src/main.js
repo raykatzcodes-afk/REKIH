@@ -14,7 +14,7 @@ const { startOverseer } = require('./overseer/capture');
 const { createLogger } = require('./logger');
 const { APP_ID, windowDetails, repairShortcuts } = require('./taskbar');
 const { openAtClose, order, toOpen } = require('./reopen');
-const { searchFiles, rootFor } = require('./search');
+const { listFiles, searchFiles, rootFor } = require('./search');
 const { createVsMicro } = require('./vsmicro/host');
 const { snapshot } = require('./vsmicro/snapshot');
 const { createCsharp } = require('./csharp/host');
@@ -259,6 +259,7 @@ ipcMain.handle('search:files', async (e, root, query, opts) => {
   searches.set(id, n);
   try { return await searchFiles(expandHome(root), String(query), opts || {}, () => searches.get(id) !== n); } catch (err) { return { error: err.message, files: [], count: 0 }; }
 });
+ipcMain.handle('search:list', (_e, root) => listFiles(expandHome(root)));
 ipcMain.handle('search:rootFor', (_e, file, fallback) => rootFor(file && expandHome(file), expandHome(fallback)));
 
 ipcMain.handle('fs:pickFile', async (e, start, filters) => {

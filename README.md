@@ -76,6 +76,13 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 - **Find in files**: Ctrl+Shift+F searches every file of the project. It starts from the variable selected in
   VSMicro, or the word at the editor's cursor, and looks in the repository or solution that file belongs to
   (what `.gitignore` leaves out is skipped). Click a result to open it at that line.
+- **Go to file (Ctrl+P)**: type part of a name (`msf` finds `MainStationForm.cs`), or `Main.cs:40` for a
+  line. In the same box, `>` runs a command, `:` goes to a line and `#` finds a C# class or member.
+- **Command palette (F1)**: every command of REKIH and of the editor, with its shortcut. (Ctrl+Shift+P
+  stays picture-in-picture.)
+- **Getting around**: Ctrl+G goes to a line, Ctrl+Shift+O to a symbol in the file, Ctrl+T to a C# symbol
+  anywhere in the project. **Alt+Left** and **Alt+Right** go back and forward through the places you were.
+  Ctrl+Tab and Ctrl+Shift+Tab switch between the open files, Ctrl+W closes one.
 - **Editor**: Ctrl+S saves. When Claude, Codex or Qwen change an open file, only the changed lines are
   replaced (your cursor and scroll stay) and they glow purple for a few seconds. With unsaved edits of
   your own the agent's changes are merged in; only edits to the same lines bring up Reload or Keep mine,
@@ -91,6 +98,7 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 - **Terminals**: Ctrl+C copies selected text, Ctrl+V pastes, right-click copies or pastes. When a
   program exits, press Enter to start it again.
 - **Shortcuts**: Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+F find in files, Ctrl+Shift+P picture-in-picture.
+  These work everywhere. The others, such as Ctrl+P and F1, go to the terminal when you are typing in one.
 - Your layout is saved automatically. **Reset layout** brings back the default.
 
 ## The overseer: `rekih client`

@@ -46,6 +46,13 @@ async function walk(root) {
   return out;
 }
 
+// The project's files, as paths from `root` (what .gitignore leaves out is not there).
+async function listFiles(root) {
+  if (!exists(root)) return { root, files: [] };
+  const list = (exists(path.join(root, '.git')) && await gitFiles(root)) || await walk(root);
+  return { root, files: list.slice(0, MAX_FILES).map((f) => path.relative(root, f)) };
+}
+
 function matcher(query, { word = false, matchCase = false } = {}) {
   let src = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (word) src = `(?<![\\p{L}\\p{N}_])${src}(?![\\p{L}\\p{N}_])`;
@@ -88,4 +95,4 @@ async function searchFiles(root, query, opts = {}, cancelled = () => false) {
   return { root, files: found.filter(Boolean), count, more: count >= MAX_HITS };
 }
 
-module.exports = { searchFiles, rootFor, matcher };
+module.exports = { listFiles, searchFiles, rootFor, matcher };

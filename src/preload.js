@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('ws', {
     pathFor: (file) => { try { return webUtils.getPathForFile(file) || null; } catch { return null; } },
   },
   search: {
+    list: (root) => ipcRenderer.invoke('search:list', root),
     files: (root, query, opts) => ipcRenderer.invoke('search:files', root, query, opts),
     rootFor: (file, fallback) => ipcRenderer.invoke('search:rootFor', file, fallback),
   },

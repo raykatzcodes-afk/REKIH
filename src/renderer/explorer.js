@@ -145,6 +145,7 @@ class Explorer {
   }
 
   contextMenu(entry, ev) {
+    if (!entry) { showMenu(FileOps.items(this.tree, null), ev.clientX, ev.clientY); return; }
     const items = entry.dir
       ? [
         ['Open a terminal here', () => this.hooks.openTerminal(entry.path)],
@@ -159,7 +160,7 @@ class Explorer {
         ['Show in file manager', () => window.ws.files.reveal(entry.path)],
         ['Copy path', () => navigator.clipboard.writeText(entry.path)],
       ];
-    showMenu(items, ev.clientX, ev.clientY);
+    showMenu([...items, '-', ...FileOps.items(this.tree, entry)], ev.clientX, ev.clientY);
   }
 
   // The line between tree and preview moves; the share is saved.

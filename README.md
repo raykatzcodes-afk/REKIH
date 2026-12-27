@@ -91,6 +91,12 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   replaced (your cursor and scroll stay) and they glow purple for a few seconds. With unsaved edits of
   your own the agent's changes are merged in; only edits to the same lines bring up Reload or Keep mine,
   and saving first takes in the disk's newer changes, so a save never wipes out an agent's edit.
+- **New, rename, delete**: right-click in a file list, or Ctrl+N, F2 and Delete. A new `.cs` file in a project
+  starts with its namespace and a class of that name; `Models/Station.cs` makes the folder too. Deleting moves
+  to the Recycle Bin after asking. A renamed file stays open with its unsaved edits. Renaming a file does not
+  rename what is inside it (F2 on the class offers to do both).
+- **Settings (Ctrl+,)**: font size, indent, wrapping (Alt+Z), the minimap, formatting when you save, saving by
+  itself (off unless you turn it on), and C# help. They apply to every window at once.
 - **Git changes**: Ctrl+Shift+G (or `±` in the Files drawer) lists what changed since the last commit, with the
   branch. Click a file to compare it with the last commit; the right side is the open file, so you can edit it
   there. `+` stages a file, `−` unstages it, and **Commit** commits what is staged. REKIH never pushes, pulls,

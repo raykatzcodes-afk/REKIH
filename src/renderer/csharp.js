@@ -22,7 +22,9 @@ const CSharp = (() => {
     pending.clear();
   }
 
+  let on = true; // Settings > C# help
   async function ask(method, file, params = {}, key) {
+    if (!on) return { error: 'C# help is turned off in the settings (Ctrl+,).' };
     sendText();
     const r = await window.ws.csharp.ask(method, { file, ...params }, key);
     if (r.target) targetOf.set(file, r.target);
@@ -34,6 +36,7 @@ const CSharp = (() => {
   let timer = null;
   const due = new Set();
   function checkSoon(file, ms = 700) {
+    if (!on) return;
     due.add(file);
     clearTimeout(timer);
     timer = setTimeout(async () => {
@@ -323,11 +326,19 @@ const CSharp = (() => {
     });
   }
 
+  function setOn(v) {
+    on = v;
+    results.clear(); states.clear(); targetOf.clear();
+    if (!on) window.ws.csharp.stop();
+    else for (const f of D().docs.keys()) if (isCs(f)) { pending.add(f); checkSoon(f, 100); }
+    mark();
+  }
+
   // Everything known, for the Problems panel.
   const problems = () => ({ items: [...results.values()].flatMap((r) => r.items), needsRestore: [...results.values()].some((r) => r.needsRestore), error: [...results.values()].map((r) => r.error).find(Boolean),
     loading: [...states.values()].some((s) => s.loading) });
 
-  return { start, ask, definition, references, problems, checkSoon, isCs, onProblems: (f) => watchers.add(f) };
+  return { start, setOn, ask, definition, references, problems, checkSoon, isCs, onProblems: (f) => watchers.add(f) };
 })();
 
 window.CSharp = CSharp;

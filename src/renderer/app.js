@@ -911,6 +911,7 @@ function showBirdMenu() {
     ['Replace in files…', () => findInFiles(true), { key: 'Ctrl+Shift+H' }],
     ['Git changes', () => changes.toggle(), { key: 'Ctrl+Shift+G' }],
     ['Picture-in-picture…', () => Pip.open(), { key: 'Ctrl+Shift+P' }],
+    ['Settings…', () => Settings.open(), { key: 'Ctrl+,' }],
     ['Local AI model…', showModelDialog, { title: `Which Ollama model the Qwen tabs use (now: ${safeModel(workspace.localModel)})` }],
     ['Reset layout…', resetLayout],
     '-',
@@ -1067,6 +1068,12 @@ Commands.add('Git', [
   ['git.prev', 'Go to previous change', 'Shift+Alt+F3', () => GitMarks.step(currentEditor(), -1), 'editor', withFile],
 ]);
 Commands.add('File', [
+  ['file.new', 'New file…', 'Ctrl+N', async () => {
+    const t = await anyEditor();
+    if (!t.tab.sidebar) { t.toggleSidebar(); t.render(); }
+    const row = t.tree.selected && t.tree.rowOf(t.tree.selected);
+    FileOps.create(t.tree, row ? row.entry : null, false);
+  }],
   ['file.save', 'Save', 'Ctrl+S', () => currentEditor().save(), 'shown', withFile],
   ['file.saveAll', 'Save all', '', saveAll, 'app', inEditor],
   ['file.close', 'Close file', 'Ctrl+W', () => { const t = currentEditor(); if (t && t.tab.file) t.close(t.tab.file); }, 'editor'],
@@ -1079,6 +1086,8 @@ Commands.add('View', [
   ['view.find', 'Find in files…', 'Ctrl+Shift+F', () => findInFiles(), 'always'],
   ['view.replace', 'Replace in files…', 'Ctrl+Shift+H', () => findInFiles(true), 'always'],
   ['view.pip', 'Picture-in-picture…', 'Ctrl+Shift+P', () => Pip.toggle(), 'always'],
+  ['view.wrap', 'Wrap long lines', 'Alt+Z', () => Settings.set({ wordWrap: !Settings.now.wordWrap }), 'editor'],
+  ['view.settings', 'Settings…', 'Ctrl+,', () => Settings.open()],
   ['view.problems', 'Problems', 'Ctrl+Shift+M', () => Problems.toggle(currentEditor()), 'always', inEditor],
 ]);
 
@@ -1090,6 +1099,14 @@ async function saveAll() {
   const t = currentEditor();
   if (t) t.flash(left ? `${left} file${left === 1 ? '' : 's'} could not be saved.` : n ? `Saved ${n} file${n === 1 ? '' : 's'}.` : 'Everything is saved already.');
 }
+
+FileOps.openFile = (file) => openInEditor(file);
+FileOps.say = (text) => { const t = currentEditor(); if (t) t.flash(text, null, 8000); else alert(text); };
+FileOps.onMoved = (from, to) => {
+  places.moved(from, to);
+  workspace.recentFiles = (workspace.recentFiles || []).map((f) => (f === from ? to : f)).filter(Boolean);
+  for (const r of tabs.values()) if (r.vsmicro && r.tab.file === from && to) r.vsmicro.load(to);
+};
 
 // Back and forward: one history for all editor tabs of the window.
 const places = new NavHistory();

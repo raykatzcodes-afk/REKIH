@@ -472,3 +472,11 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .diff-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .diff-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diff-box { flex: 1; min-height: 0; }
+
+.tree-input { flex: 1; min-width: 60px; height: 20px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: #0f1115; color: var(--text); font: inherit; outline: none; }
+.settings-body { display: flex; flex-direction: column; padding-top: 8px; color: var(--text); }
+.settings-row { display: flex; align-items: center; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.settings-row > span { flex: 1; }
+.settings-row .dim { font-size: 11px; margin-top: 2px; }
+.settings-row input[type=number], .settings-row select { height: 26px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+.settings-row input[type=number] { width: 64px; }

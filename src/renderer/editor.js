@@ -103,6 +103,7 @@ async function openDoc(monaco, file) {
   let model = monaco.editor.getModel(uri); // left by a look at a definition (lookModel)
   if (model) model.setValue(res.text.slice(bom.length));
   else model = monaco.editor.createModel(res.text.slice(bom.length), languageFor(monaco, file, res.text), uri);
+  model.detectIndentation(true, Settings.indent(model.getLanguageId()));
   doc = { model, savedAlt: model.getAlternativeVersionId(), mtimeMs: res.mtimeMs, users: 1, conflict: false, base: model.getValue(), bom };
   docs.set(file, doc);
   model.onDidChangeContent(() => { if (docs.get(file) === doc) tellHooks('changed', file, doc); });
@@ -296,6 +297,7 @@ class EditorTab {
     this.side.appendChild(sideHead);
     this.tree = new FileTree(this.side, tab.root, {
       onSelect: (e) => { if (!e.dir) this.open(e.path); },
+      onContext: (e, ev) => showMenu([...(e && !e.dir ? [['Open', () => this.open(e.path)]] : []), ...FileOps.items(this.tree, e), ...(e ? ['-', ['Show in file manager', () => window.ws.files.reveal(e.path)], ['Copy path', () => navigator.clipboard.writeText(e.path)]] : [])], ev.clientX, ev.clientY),
     });
     this.tree.setRoot(tab.root).then(() => { this.rootLabel.textContent = this.tree.root; this.rootLabel.title = this.tree.root; });
 
@@ -347,7 +349,7 @@ class EditorTab {
 
   editorOptions() {
     return {
-      theme: 'aiws', automaticLayout: true, fontSize: 13, minimap: { enabled: true },
+      theme: 'aiws', automaticLayout: true, ...Settings.options(),
       fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, Menlo, monospace',
       scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 2,
     };
@@ -454,8 +456,13 @@ class EditorTab {
 
   async save() {
     if (!this.tab.file) return;
-    const res = await saveDoc(this.tab.file);
-    this.flash(res.ok ? `Saved ${baseName(this.tab.file)}` : `Not saved: ${res.error}`);
+    const file = this.tab.file;
+    if (Settings.now.formatOnSave && isDirty(docs.get(file))) {
+      const format = this.editor.getAction('editor.action.formatDocument');
+      if (format && format.isSupported()) await Promise.race([format.run().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+    }
+    const res = await saveDoc(file);
+    this.flash(res.ok ? `Saved ${baseName(file)}` : `Not saved: ${res.error}`);
   }
 
   hasUnsaved() {
@@ -465,6 +472,7 @@ class EditorTab {
   dispose() {
     EditorTab.all.delete(this);
     DiffView.close(this);
+    this.tree.dispose();
     for (const f of this.tab.files) releaseDoc(f);
     if (EditorTab.last === this) EditorTab.last = null;
     if (this.editor) this.editor.dispose();
@@ -552,6 +560,44 @@ class EditorTab {
       const b = mkButton(p.text, p.title || '', p.run, 'st-part ' + (p.cls || ''));
       this.status.append(b);
     });
+  }
+
+  // An open file was renamed: every tab shows it under its new name, unsaved edits and undo-able text kept.
+  static async moved(from, to) {
+    const old = docs.get(from);
+    if (!old || !monacoApi) return;
+    const text = old.model.getValue(), dirty = isDirty(old), users = old.users;
+    const r = await openDoc(monacoApi, to);
+    if (r.error) return;
+    r.doc.users += users - 1;
+    if (dirty) {
+      applyEdits(r.doc, LineDiff.edits(r.doc.model.getValue(), text));
+      // Still compared with what was on disk when these edits began, so a change made since is not lost.
+      Object.assign(r.doc, { base: old.base, mtimeMs: old.mtimeMs, conflict: old.conflict });
+    }
+    for (const t of EditorTab.all) {
+      const i = t.tab.files.indexOf(from);
+      if (i < 0) continue;
+      const shown = t.tab.file === from;
+      const view = shown ? t.editor.saveViewState() : t.viewStates.get(from);
+      if (shown) DiffView.close(t);
+      t.viewStates.delete(from);
+      if (view) t.viewStates.set(to, view);
+      t.tab.files[i] = to;
+      if (shown) { t.tab.file = to; t.showing = true; t.editor.setModel(r.doc.model); if (view) t.editor.restoreViewState(view); t.showing = false; }
+      t.onChange();
+    }
+    docs.delete(from);
+    tellHooks('closed', from, old);
+    old.model.dispose();
+    EditorTab.refreshAll();
+  }
+
+  // An open file was deleted: it closes everywhere, without asking again.
+  static gone(file) {
+    const doc = docs.get(file);
+    if (doc) doc.savedAlt = doc.model.getAlternativeVersionId();
+    for (const t of [...EditorTab.all]) if (t.tab.files.includes(file)) t.close(file);
   }
 
   static refreshAll() {

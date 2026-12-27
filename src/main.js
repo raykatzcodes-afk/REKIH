@@ -20,6 +20,8 @@ const { snapshot } = require('./vsmicro/snapshot');
 const { createCsharp } = require('./csharp/host');
 const edits = require('./edits');
 const git = require('./git');
+const fileops = require('./fileops');
+const { createSettings } = require('./settings');
 
 // The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
 // outside the app archive (asarUnpack), where a plain Node can run it.
@@ -246,6 +248,15 @@ ipcMain.handle('fs:write', async (_e, file, text) => {
   }
 });
 
+ipcMain.handle('fs:create', (_e, dir, name, folder) => fileops.create(dir, String(name), !!folder));
+ipcMain.handle('fs:rename', (_e, from, to) => fileops.rename(from, to));
+ipcMain.handle('fs:trash', async (_e, p) => {
+  try { await shell.trashItem(path.normalize(p)); return { ok: true }; } catch (err) { return { ok: false, error: err.message || 'It is in use or protected.' }; }
+});
+let settings = null;
+const prefs = () => settings || (settings = createSettings(app.getPath('userData')));
+ipcMain.handle('settings:get', () => prefs().get());
+ipcMain.handle('settings:set', (_e, patch) => { const s = prefs().set(patch); sendAll('settings:changed', s); return s; });
 ipcMain.on('fs:reveal', (_e, file) => shell.showItemInFolder(file));
 ipcMain.handle('fs:expand', (_e, p) => expandHome(p));
 ipcMain.handle('fs:pickFolder', async (e, start) => {
@@ -272,6 +283,7 @@ ipcMain.handle('fs:pickFile', async (e, start, filters) => {
 let csharp = null;
 const cs = () => csharp || (csharp = createCsharp(app.getPath('userData'), { onEvent: (target, state) => sendAll('csharp:state', target, state) }));
 ipcMain.handle('csharp:ask', (e, method, params, key) => cs().ask(String(method), { ...params, file: path.normalize(params.file) }, key && `${e.sender.id}:${key}`));
+ipcMain.on('csharp:stop', () => { if (csharp) csharp.stop(); });
 ipcMain.handle('csharp:restore', (_e, file) => cs().restore(path.normalize(file)));
 ipcMain.on('csharp:text', (_e, file, text) => cs().setText(path.normalize(file), text));
 ipcMain.handle('edits:apply', (_e, files) => edits.applyToFiles(files));
@@ -507,7 +519,7 @@ function claimDataFolder() {
     fs.mkdirSync(dir, { recursive: true });
     app.setPath('userData', dir);
     if (!app.requestSingleInstanceLock()) continue;
-    for (const f of ['workspace.json', 'logging.json']) {
+    for (const f of ['workspace.json', 'logging.json', 'settings.json']) {
       try { fs.copyFileSync(path.join(main, f), path.join(dir, f), fs.constants.COPYFILE_EXCL); } catch { /* has its own, or none to copy */ }
     }
     return true;

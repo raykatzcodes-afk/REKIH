@@ -21,12 +21,20 @@ contextBridge.exposeInMainWorld('ws', {
     read: (file) => ipcRenderer.invoke('fs:read', file),
     stat: (file) => ipcRenderer.invoke('fs:stat', file),
     write: (file, text) => ipcRenderer.invoke('fs:write', file, text),
+    create: (dir, name, folder) => ipcRenderer.invoke('fs:create', dir, name, folder),
+    rename: (from, to) => ipcRenderer.invoke('fs:rename', from, to),
+    trash: (p) => ipcRenderer.invoke('fs:trash', p),
     reveal: (file) => ipcRenderer.send('fs:reveal', file),
     expand: (p) => ipcRenderer.invoke('fs:expand', p),
     pickFolder: (start) => ipcRenderer.invoke('fs:pickFolder', start),
     pickFile: (start, filters) => ipcRenderer.invoke('fs:pickFile', start, filters),
     // The path of a file dropped from Windows Explorer (Finder): pages only get a File object.
     pathFor: (file) => { try { return webUtils.getPathForFile(file) || null; } catch { return null; } },
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get'),
+    set: (patch) => ipcRenderer.invoke('settings:set', patch),
+    onChange: (cb) => ipcRenderer.on('settings:changed', (_e, s) => cb(s)),
   },
   search: {
     list: (root) => ipcRenderer.invoke('search:list', root),
@@ -46,6 +54,7 @@ contextBridge.exposeInMainWorld('ws', {
   },
   csharp: {
     ask: (method, params, key) => ipcRenderer.invoke('csharp:ask', method, params, key),
+    stop: () => ipcRenderer.send('csharp:stop'),
     restore: (file) => ipcRenderer.invoke('csharp:restore', file),
     text: (file, text) => ipcRenderer.send('csharp:text', file, text),
     onState: (cb) => ipcRenderer.on('csharp:state', (_e, target, state) => cb(target, state)),

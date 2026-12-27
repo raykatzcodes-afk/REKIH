@@ -32,6 +32,15 @@ contextBridge.exposeInMainWorld('ws', {
     files: (root, query, opts) => ipcRenderer.invoke('search:files', root, query, opts),
     rootFor: (file, fallback) => ipcRenderer.invoke('search:rootFor', file, fallback),
   },
+  edits: {
+    apply: (files) => ipcRenderer.invoke('edits:apply', files),
+    undo: (id) => ipcRenderer.invoke('edits:undo', id),
+  },
+  csharp: {
+    ask: (method, params, key) => ipcRenderer.invoke('csharp:ask', method, params, key),
+    text: (file, text) => ipcRenderer.send('csharp:text', file, text),
+    onState: (cb) => ipcRenderer.on('csharp:state', (_e, target, state) => cb(target, state)),
+  },
   vsmicro: {
     render: (file) => ipcRenderer.invoke('vsmicro:render', file),
     build: (file) => ipcRenderer.invoke('vsmicro:build', file),

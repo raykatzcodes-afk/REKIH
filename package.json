@@ -43,6 +43,7 @@
             "src/vsmicro/helper/**/*",
             "src/vsmicro/razor-helper/**/*",
             "src/addons.js",
+            "src/csharp/helper/**/*",
             "src/dotnet.js",
             "src/renderer/layout.js",
             "src/renderer/termlog.js",

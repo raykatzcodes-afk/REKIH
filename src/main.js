@@ -17,6 +17,8 @@ const { openAtClose, order, toOpen } = require('./reopen');
 const { searchFiles, rootFor } = require('./search');
 const { createVsMicro } = require('./vsmicro/host');
 const { snapshot } = require('./vsmicro/snapshot');
+const { createCsharp } = require('./csharp/host');
+const edits = require('./edits');
 
 // The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
 // outside the app archive (asarUnpack), where a plain Node can run it.
@@ -264,6 +266,14 @@ ipcMain.handle('fs:pickFile', async (e, start, filters) => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+// ---------- C# in the editor (rename, definitions, errors), and changes to many files ----------
+let csharp = null;
+const cs = () => csharp || (csharp = createCsharp(app.getPath('userData'), { onEvent: (target, state) => sendAll('csharp:state', target, state) }));
+ipcMain.handle('csharp:ask', (e, method, params, key) => cs().ask(String(method), { ...params, file: path.normalize(params.file) }, key && `${e.sender.id}:${key}`));
+ipcMain.on('csharp:text', (_e, file, text) => cs().setText(path.normalize(file), text));
+ipcMain.handle('edits:apply', (_e, files) => edits.applyToFiles(files));
+ipcMain.handle('edits:undo', (_e, id) => edits.undo(id));
+
 // ---------- VSMicro: WinForms and Blazor previews ----------
 const vsm = () => vsmicro || (vsmicro = createVsMicro(app.getPath('userData'), { snapshot }));
 ipcMain.handle('vsmicro:render', (_e, file) => vsm().render(expandHome(file)));
@@ -363,6 +373,7 @@ function createWindow(key = '') {
       contextIsolation: true,
       sandbox: true,
       webviewTag: true,
+      ...(process.env.AIWS_OFFSCREEN ? { backgroundThrottling: false } : {}),
     },
   });
   const wcId = win.webContents.id;
@@ -374,7 +385,8 @@ function createWindow(key = '') {
   win.on('focus', () => { focus = win; const w = windows.get(wcId); if (w) { w.used = Date.now(); if (!quitting) rememberWindows(); } });
   win.once('ready-to-show', () => {
     // A test copy (AIWS_PROFILE) opens behind other windows without taking the focus.
-    if (process.env.AIWS_PROFILE) win.showInactive();
+    if (process.env.AIWS_PROFILE && process.env.AIWS_OFFSCREEN) { win.setSkipTaskbar(true); win.setPosition(-12000, -12000); win.showInactive(); }
+    else if (process.env.AIWS_PROFILE) win.showInactive();
     else { win.maximize(); win.show(); }
   });
   // Not 'did-start-loading' for killing old terminals: it also fires when a browser tab loads,
@@ -430,7 +442,7 @@ function createWindow(key = '') {
     setTimeout(async () => {
       if (win.isDestroyed()) return;
       try { await require(path.resolve(process.env.AIWS_SCRIPT))(win, debugLog); } catch (err) { debugLog('script failed: ' + err.stack); }
-    }, 8000);
+    }, Number(process.env.AIWS_SCRIPT_DELAY) || 8000);
   }
   if (process.env.AIWS_SCREENSHOT) {
     setTimeout(async () => {
@@ -500,6 +512,8 @@ if (!claimDataFolder()) {
 } else {
   // AIWS_PROFILE=<folder>: a separate copy with its own saved layout (tests run beside the real one).
 if (process.env.AIWS_PROFILE) app.setPath('userData', process.env.AIWS_PROFILE);
+// AIWS_OFFSCREEN=1 (with AIWS_PROFILE): the test copy's window stays off the screen but still draws.
+if (process.env.AIWS_OFFSCREEN) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 // Browser tabs present themselves as plain Chrome: with "Electron/..." and the app name in the
 // user agent, sites such as Google treat the tab as an unknown browser (and push Chrome on it).
@@ -553,5 +567,5 @@ function adoptOldLayout() {
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('window-all-closed', () => { killAll(); app.quit(); });
-  app.on('will-quit', () => { if (logger) logger.stop(); });
+  app.on('will-quit', () => { if (logger) logger.stop(); if (csharp) csharp.stop(); });
 }

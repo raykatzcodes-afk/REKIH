@@ -245,6 +245,7 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .model-body > button { align-self: flex-end; }
 
 /* Panes */
+#workspace > .pane { flex: 1; min-width: 0; } /* the only one left */
 .pane {
   display: flex; flex-direction: column; background: var(--panel);
   border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
@@ -391,3 +392,37 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .vsm-var { flex: none; color: #ffd866; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; }
 .vsm-does { flex: none; color: #c099ff; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; }
 .vsm-var ~ .vsm-name, .vsm-does ~ .vsm-name { color: var(--dim); }
+
+/* ---------- The panel under the editor: problems, references, previews ---------- */
+.rp { flex: none; height: 220px; position: relative; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); outline: none; }
+.rp[hidden] { display: none; }
+.rp-grip { position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; z-index: 6; }
+.rp-head { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); }
+.rp-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-note { flex: 1; color: var(--dim); font-size: 11px; white-space: nowrap; }
+.rp-tools { display: flex; gap: 6px; }
+.ghost.go { border-color: var(--accent); color: var(--accent); }
+.ghost.go:focus { outline: 1px solid var(--accent); }
+.rp-body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 6px; }
+.rp-file { display: flex; align-items: center; gap: 6px; padding: 5px 10px 2px 12px; font-weight: 600; white-space: nowrap; }
+.rp-file .dim { font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.rp-row { display: flex; gap: 8px; align-items: baseline; padding: 1px 12px 1px 0; cursor: pointer; white-space: pre; outline: none; }
+.rp-row.code { font: 12px/1.5 "Cascadia Mono", Consolas, Menlo, monospace; color: #c8ccd4; }
+.rp-row:hover { background: #1b2029; }
+.rp-row.sel, .rp-row:focus { background: #1d2a27; }
+.rp-row.del .sr-code { color: #ff9aa2; }
+.rp-row.add .sr-code { color: #a6da95; }
+.rp-kind { flex: none; color: var(--accent); font: 11px "Segoe UI", system-ui, sans-serif; }
+.rp-row.error, .rp-row.warning { padding-left: 12px; font-size: 12px; line-height: 20px; }
+.rp-row.error .rp-sev { color: var(--danger); }
+.rp-row.warning .rp-sev { color: #eed49f; }
+.rp-text { overflow: hidden; text-overflow: ellipsis; }
+.rp-id, .rp-at { flex: none; color: var(--dim); font-size: 11px; }
+.rp-info { padding: 8px 12px; color: var(--dim); }
+.rp-warn { padding: 4px 12px; background: #3a3020; color: #eed49f; }
+.rp-extra { display: flex; align-items: center; gap: 6px; padding: 6px 12px; }
+.st-part { border: 0; background: transparent; padding: 0; cursor: pointer; color: inherit; font: inherit; }
+.st-part:hover { color: var(--text); text-decoration: underline; }
+.st-part.error { color: var(--danger); }
+.st-part.warning { color: #eed49f; }
+.editor-status .ghost.small { padding: 0 6px; font-size: 11px; }

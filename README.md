@@ -249,6 +249,36 @@ as Visual Studio's designer would, without the designer. For sanity checks, not 
   data folder. Like the Visual Studio designer, it runs the project's own form code, so only open
   projects you trust.
 
+## C# in the editor
+
+For `.cs` files, and the C# inside `.razor` files. The answers come from Roslyn, the C# compiler's own
+code model, not from searching text.
+
+- **Rename (F2)**: type the new name, then look through the list of every line that will change, in every
+  project of the solution and in `.razor` files, and press **Rename** (Enter). It says when the new name
+  would cause a compile error. A file you have open is changed in the editor: it is saved if it had no
+  unsaved edits, and otherwise left unsaved for you. Other files are changed on disk, all or none.
+  **Undo** in the status line puts everything back.
+- **Go to definition (F12)** or Ctrl+click, **find all references (Shift+F12)**, **implementations and
+  overrides (Ctrl+F12)**.
+- **Completions** as you type (Ctrl+Space), documentation on hover, and parameter hints (Ctrl+Shift+Space).
+- **Quick fixes (Ctrl+.)** on an error, such as adding a missing `using` or implementing an interface.
+  In `.cs` files only.
+- **Format the file (Shift+Alt+F)**, following the project's `.editorconfig`. In `.cs` files only.
+
+What gets loaded is the solution above the file that lists its project, else the project. A `.cs` file
+outside any project works on its own, as `dotnet run file.cs` would run it. Unsaved text counts, and so do
+changes agents make on disk.
+
+- Needs the .NET SDK. The helper (`src/csharp/helper`) is built once, the first time, into REKIH's data
+  folder. It uses the Roslyn that comes with the SDK, so nothing is downloaded. It stops after 20 minutes
+  without use.
+- A project whose packages were never restored needs **Build** once, or `dotnet restore`.
+- A component named after its `.razor` file can't be renamed this way, and names inside strings and
+  comments are left alone.
+- Loading a project evaluates its build files, as Visual Studio does, so only open projects you trust.
+- In JavaScript and TypeScript, F2, F12 and Shift+F12 are Monaco's own and only know the files you have open.
+
 ## Logging
 
 Click the bird (top left). Under **Logging**:
@@ -301,11 +331,12 @@ every agent in the workspace at once.
   (VS Code's editor). The code is in `src/`: `main.js` (window, terminals, files), `core.js`
   (layout file, shells per system), `renderer/` (the page), `qwen/` (the Qwen agent),
   `overseer/` (`capture.js` saves the snapshots in the app, `client.js` is `rekih client`,
-  `board.js` holds its logic, `projects.js` and `commands.js` the project tracker), `logger.js` (the log files) with `renderer/termlog.js` (terminal
+  `board.js` holds its logic, `projects.js` and `commands.js` the project tracker), `csharp/` (the C# helper and the part that talks to it), `edits.js` (changes to many files at once), `logger.js` (the log files) with `renderer/termlog.js` (terminal
   screen to log lines), `bin/` (the `rekih` command).
 - Debug switches (environment variables): `AIWS_PROFILE=<folder>` runs a separate copy with its own
   saved layout; `AIWS_DEBUG=1` logs the page's console to `<profile>/debug.log`;
   `AIWS_SCRIPT=<file.js>` runs a test script with real mouse and keyboard input;
+  `AIWS_OFFSCREEN=1` keeps that copy's window off the screen, `AIWS_SCRIPT_DELAY=<ms>` starts the script sooner;
   `AIWS_SCREENSHOT=<file.png>` saves a screenshot after 15 s.
 - The Qwen model settings are in `tools/qwen.Modelfile`: a 32k context and a reply cap. Without them
   Ollama may give the model so little room that it loses the question and never stops.

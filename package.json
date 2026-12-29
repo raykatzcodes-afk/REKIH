@@ -77,5 +77,8 @@
             "category": "Development",
             "maintainer": "REKTEK"
         }
+    },
+    "overrides": {
+        "tar": "^8.2.3"
     }
 }

@@ -23,6 +23,7 @@ const git = require('./git');
 const fileops = require('./fileops');
 const { createCs } = require('./newcs');
 const { createTests } = require('./tests');
+const { toRun } = require('./runproject');
 const { createSettings } = require('./settings');
 
 // The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
@@ -291,6 +292,7 @@ ipcMain.handle('csharp:restore', (_e, file) => cs().restore(path.normalize(file)
 ipcMain.on('csharp:text', (_e, file, text) => cs().setText(path.normalize(file), text));
 const tests = createTests();
 ipcMain.handle('tests:run', (_e, file, what) => tests.run(path.normalize(file), what));
+ipcMain.handle('run:projects', (_e, file) => toRun(path.normalize(file)));
 ipcMain.on('tests:stop', () => tests.stop());
 ipcMain.handle('edits:apply', (_e, files) => edits.applyToFiles(files));
 ipcMain.handle('edits:undo', (_e, id) => edits.undo(id));

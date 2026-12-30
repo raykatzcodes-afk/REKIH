@@ -1053,6 +1053,43 @@ Commands.add('Go', [
   ['go.forward', 'Go forward', 'Alt+ArrowRight', () => goPlace(places.forward())],
   ['go.problem', 'Go to next problem in project', '', () => Problems.next(currentEditor()), 'app', inEditor],
 ]);
+
+// Ctrl+F5: saves, builds, and runs the project in a terminal tab of its own, which the next run uses again.
+let running = false;
+async function runProject(tab) {
+  if (running) return;
+  running = true;
+  try {
+    const found = await W.runProjects(tab.tab.file);
+    if (found.error) { tab.flash(`Not run: ${found.error}`, null, 8000); return; }
+    if (found.projects.length === 1) { await runIn(tab, found.projects[0]); return; }
+    const at = tab.status.getBoundingClientRect();
+    showMenu([['Run which project?'], ...found.projects.map((p) => [folderName(p).replace(/\.csproj$/i, ''), () => runIn(tab, p), { title: p }])], at.left + 20, at.top - 30 * found.projects.length - 60);
+  } finally { running = false; }
+}
+async function runIn(tab, project) {
+  const cut = Math.max(project.lastIndexOf('/'), project.lastIndexOf('\\'));
+  const file = project.slice(cut + 1), title = `Run ${file.replace(/\.csproj$/i, '')}`;
+  let r = [...tabs.values()].find((x) => x.term && x.tab.run === project);
+  // The program of the last run holds on to the files the build has to write.
+  if (r) { W.kill(r.tab.id); await new Promise((done) => setTimeout(done, 500)); r.term.reset(); }
+  const built = await tab.buildCs(project);
+  if (r) await spawn(r);
+  if (!built) return;
+  if (r) activate(r.pane, r.pane.node.tabs.indexOf(r.tab));
+  else {
+    // Beside the editor when there is room there, a pane with terminals first.
+    const editors = [...tabs.values()].filter((x) => x.editor === tab).map((x) => x.pane);
+    const others = [...new Set([...tabs.values()].sort((a, b) => !!b.term - !!a.term).map((x) => x.pane))].filter((p) => !editors.includes(p));
+    // The tab is a plain shell that gets the command typed into it: one that ran again by itself
+    // whenever REKIH starts would be a surprise.
+    const t = addTab(others[0] || targetPane(), { title, kind: 'terminal', command: '', cwd: project.slice(0, cut), run: project });
+    r = tabs.get(t.id);
+  }
+  const quoted = `'${project.replace(/'/g, W.platform === 'win32' ? "''" : "'\\''")}'`;
+  W.write(r.tab.id, `dotnet run --no-build --project ${quoted}\r`);
+}
+
 Commands.add('C#', [
   ['cs.rename', 'Rename symbol', 'F2', act('editor.action.rename'), 'shown', withFile],
   ['cs.references', 'Find all references', 'Shift+F12', () => CSharp.references(currentEditor()), 'shown', withCs],
@@ -1060,6 +1097,7 @@ Commands.add('C#', [
   ['cs.fix', 'Quick fix', 'Ctrl+.', act('editor.action.quickFix'), 'shown', withFile],
   ['cs.format', 'Format file', 'Shift+Alt+F', act('editor.action.formatDocument'), 'shown', withFile],
   ['cs.build', 'Build project', 'Ctrl+Shift+B', () => currentEditor().buildCs(), 'shown', withCs],
+  ['cs.run', 'Run project', 'Ctrl+F5', () => runProject(currentEditor()), 'shown', withCs],
   ['cs.test', 'Run test at cursor', 'Alt+T', () => CsTests.run(currentEditor(), true), 'shown', withCs],
   ['cs.tests', 'Run tests in file', 'Shift+Alt+T', () => CsTests.run(currentEditor(), false), 'shown', withCs],
   ['cs.design', 'Show in VSMicro', 'F7', () => currentEditor().design(), 'shown', withCs],

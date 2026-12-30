@@ -525,16 +525,17 @@ class EditorTab {
     if (hasDesign(this.tab.file) && EditorTab.onDesign) EditorTab.onDesign(this.tab.file);
   }
 
-  async buildCs() {
-    if (!hasDesign(this.tab.file)) return;
-    const file = this.tab.file;
+  // file: a .cs file, or the project itself. -> did it build?
+  async buildCs(file = this.tab.file) {
+    if (!hasDesign(this.tab.file)) return false;
     const saved = await this.saveForBuild();
-    if (saved == null) return;
+    if (saved == null) return false;
     this.flash(`${saved}Building…`, null, 600000);
     const r = await window.ws.vsmicro.build(file);
     if (this.panel.mode === 'build') this.panel.hide();
-    if (r.ok) { this.flash(`${saved}Built ${baseName(r.project)}`, null, 4000); return; }
+    if (r.ok) { this.flash(`${saved}Built ${baseName(r.project)}`, null, 4000); return true; }
     this.showBuildErrors(r);
+    return false;
   }
 
   // A build and a test run read the files on disk, so everything open is saved first.

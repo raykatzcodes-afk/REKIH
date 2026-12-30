@@ -99,6 +99,8 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   button to rename the class in it, with the usual list of changes first.
 - **Snippets**: type `prop`, `propg`, `ctor`, `for`, `foreach`, `if`, `while`, `cw`, `try`, `tryf` or `switch` and press
   Tab. In a test class also `fact` and `theory`.
+- **Run (Ctrl+F5)** saves, builds and runs the project in a terminal tab (`Run App`), stopping its last run first. From a
+  library or a test file it runs the program that uses it, and asks when there are several.
 - **Run tests**: `Alt+T` runs the test the cursor is in, `Shift+Alt+T` every test in the file (also on the right-click
   menu). Failed ones come first with their message; click one to go to the line that failed. Stop and Run again are
   above the list. Works with xUnit, NUnit and MSTest projects that `dotnet test` can run.

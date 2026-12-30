@@ -254,13 +254,15 @@ class EditorTab {
     this.rootLabel = document.createElement('span');
     this.rootLabel.className = 'root-label';
     sideHead.append(this.rootLabel,
-      mkButton('↑', 'Up one folder', () => this.setRoot(this.tree.root + '/..')),
+      mkButton('↑', 'Up one folder', () => this.tree.goUp()),
+      this.backBtn = mkButton('←', '', () => this.tree.goBack()),
       mkButton('⟳', 'Refresh', () => this.tree.refresh()));
     this.side.appendChild(sideHead);
     this.tree = new FileTree(this.side, tab.root, {
+      onRoot: (root) => { tab.root = root; this.renderRoot(); this.onChange(); },
       onSelect: (e) => { if (!e.dir) this.open(e.path); },
     });
-    this.tree.setRoot(tab.root).then(() => { this.rootLabel.textContent = this.tree.root; this.rootLabel.title = this.tree.root; });
+    this.tree.setRoot(tab.root).then(() => this.renderRoot());
 
     const mainCol = document.createElement('div');
     mainCol.className = 'editor-main';
@@ -306,12 +308,10 @@ class EditorTab {
     this.render();
   }
 
-  async setRoot(p) {
-    await this.tree.setRoot(p);
-    this.tab.root = this.tree.root;
+  renderRoot() {
     this.rootLabel.textContent = this.tree.root;
     this.rootLabel.title = this.tree.root;
-    this.onChange();
+    this.tree.syncBack(this.backBtn);
   }
 
   toggleSidebar() {

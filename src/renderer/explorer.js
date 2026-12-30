@@ -21,7 +21,8 @@ class Explorer {
     head.append(
       span('ex-title', 'Files'),
       ...(this.hooks.find ? [button('⌕', 'Find in files (Ctrl+Shift+F)', () => this.hooks.find())] : []),
-      button('↑', 'Up one folder', () => this.setRoot(this.tree.root + '/..')),
+      button('↑', 'Up one folder', () => this.tree.goUp()),
+      this.backBtn = button('←', '', () => this.tree.goBack()),
       button('⟳', 'Refresh', () => this.tree.refresh()),
       this.pinBtn,
     );
@@ -40,6 +41,7 @@ class Explorer {
       onSelect: (e) => { if (!e.dir) this.showPreview(e.path); },
       onOpen: (e) => this.hooks.openInEditor(e.path),
       onContext: (e, ev) => this.contextMenu(e, ev),
+      onRoot: (root) => { this.state.root = root; this.renderRoot(); this.hooks.save(); },
     });
     this.tree.setRoot(this.state.root).then(() => this.renderRoot());
     this.clearPreview();
@@ -62,13 +64,11 @@ class Explorer {
 
   renderRoot() {
     this.rootLabel.textContent = this.tree.root;
+    this.tree.syncBack(this.backBtn);
   }
 
-  async setRoot(p) {
-    await this.tree.setRoot(p);
-    this.state.root = this.tree.root;
-    this.renderRoot();
-    this.hooks.save();
+  setRoot(p) {
+    return this.tree.goTo(p);
   }
 
   async pickRoot() {

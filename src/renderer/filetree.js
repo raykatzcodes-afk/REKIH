@@ -17,12 +17,14 @@ function fileColour(name) {
 class FileTree {
   static DRAG_TYPE = 'application/x-rekih-path';
 
-  // opts: { onSelect(entry), onOpen(entry), onContext(entry, event) }
+  // opts: { onSelect(entry), onOpen(entry), onContext(entry, event), onRoot(root) }
   constructor(container, root, opts = {}) {
     this.container = container;
     this.opts = opts;
     this.selected = null;
     this.expanded = new Set();
+    this.trail = []; // the top folders before this one, for goBack()
+    this.turn = 0; // counts loads: only the newest one is shown
     this.el = document.createElement('div');
     this.el.className = 'filetree';
     this.el.tabIndex = 0;
@@ -33,18 +35,71 @@ class FileTree {
   async setRoot(root) {
     this.root = await window.ws.files.expand(root);
     this.expanded = new Set();
-    this.el.replaceChildren();
-    await this.fill(this.el, this.root, 0);
+    await this.load([0, 0]);
   }
 
-  // Reloads every open folder, keeping what was open and selected.
+  // Reads the top folder and every open folder again, keeping what was open, selected and in view.
   async refresh() {
-    const open = new Set(this.expanded);
-    const selected = this.selected;
-    this.el.replaceChildren();
-    this.expanded = open;
-    await this.fill(this.el, this.root, 0);
-    if (selected) this.markSelected(selected);
+    await this.load();
+  }
+
+  // The new list is built out of sight and swapped in whole, so the old one stays up (and keeps its
+  // scroll position) while the disk is read. scroll: where to scroll to; left out, it stays put.
+  async load(scroll) {
+    const turn = ++this.turn;
+    const openNow = () => [...this.expanded].sort().join('\n');
+    let box, open;
+    do { // again if a folder was opened or closed meanwhile
+      open = openNow();
+      box = document.createElement('div');
+      await this.fill(box, this.root, 0);
+      if (turn !== this.turn) return;
+    } while (open !== openNow());
+    const [own, outer] = scroll || this.scrollPos();
+    this.el.replaceChildren(...box.childNodes);
+    if (this.selected) this.markSelected(this.selected);
+    this.el.scrollTop = own;
+    this.container.scrollTop = outer;
+  }
+
+  // In the editor the tree itself scrolls, in the Files drawer the box around it.
+  scrollPos() { return [this.el.scrollTop, this.container.scrollTop]; }
+
+  // Makes another folder the top one; goBack() returns to this one as it was.
+  async goTo(folder) {
+    const root = await window.ws.files.expand(folder);
+    if (root === this.root) return;
+    this.trail.push({ root: this.root, expanded: this.expanded, selected: this.selected, scroll: this.scrollPos() });
+    await this.show({ root, expanded: new Set(), selected: null, scroll: [0, 0] });
+  }
+
+  // Up one folder, with the folder just left selected and in view.
+  async goUp() {
+    const from = this.root;
+    await this.goTo(from + '/..');
+    if (this.root === from) return;
+    this.markSelected(from);
+    const row = this.el.querySelector('.tree-row.selected');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  canGoBack() { return this.trail.length > 0; }
+
+  async goBack() {
+    if (this.canGoBack()) await this.show(this.trail.pop());
+  }
+
+  async show({ root, expanded, selected, scroll }) {
+    Object.assign(this, { root, expanded, selected });
+    if (this.opts.onRoot) this.opts.onRoot(root);
+    await this.load(scroll);
+  }
+
+  // A "back" button for the bar above the tree; it is grey when there is nowhere to go back to.
+  syncBack(btn) {
+    const last = this.trail[this.trail.length - 1];
+    btn.disabled = !last;
+    btn.title = last ? `Back to ${last.root}` : 'Back to the folder you were in';
   }
 
   async fill(box, dir, depth) {
@@ -88,6 +143,14 @@ class FileTree {
     name.className = 'fname';
     name.textContent = entry.name;
     row.append(twisty, icon, name);
+    if (entry.dir) {
+      const top = document.createElement('button');
+      top.className = 'iconbtn tree-top';
+      top.textContent = '⇥';
+      top.title = 'Make this the top folder';
+      top.addEventListener('click', (e) => { e.stopPropagation(); this.goTo(entry.path); });
+      row.append(top);
+    }
     const kids = document.createElement('div');
     kids.className = 'tree-kids';
     kids.hidden = true;

@@ -105,6 +105,9 @@ body.explorer-pinned #explorer { position: relative; transform: none; visibility
 .ficon { width: 12px; flex: none; font-size: 9px; text-align: center; }
 .tree-row.dir .ficon { color: #d9a85b; font-size: 10px; }
 .fname { overflow: hidden; text-overflow: ellipsis; }
+.tree-top { display: none; margin-left: auto; }
+.tree-row:hover .tree-top { display: block; }
+.iconbtn:disabled { opacity: .35; pointer-events: none; }
 .tree-note { color: var(--dim); font-size: 11px; height: 22px; line-height: 22px; font-style: italic; }
 
 /* ---------- Editor tabs ---------- */

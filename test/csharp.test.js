@@ -176,6 +176,23 @@ public class Station : IRun
     assert.ok(d.items.some((i) => i.id === 'CS0103' && rel(i.file) === 'App/Panel.razor' && i.line === 1), JSON.stringify(d.items));
     cs.setText(program, null); cs.setText(panel, null);
   });
+  await t.test('refactorings for a selection, and tidying the usings', async () => {
+    const text = 'using System.Xml;\nusing Core;\nusing System.Text;\n\nvar b = new StringBuilder();\nvar s = new Station();\ns.Start();\n';
+    cs.setText(program, text);
+    assert.ok(!(await ask('actions', program, 6, 1)).some((x) => /Extract/.test(x)), 'fixes alone without a selection');
+    const all = await ask('actions', program, 5, 9, { endLine: 5, endCol: 28 });
+    const title = all.find((x) => /^Introduce|^Extract/.test(x));
+    assert.ok(title, all.join());
+    const done = await ask('action', program, 5, 9, { endLine: 5, endCol: 28, title });
+    assert.ok(done.files[0].edits.length && done.files[0].edits.every((e) => !e.newText.includes('\r')), 'keeps the line endings of the file');
+    const u = await ask('usings', program, 1, 1);
+    assert.strictEqual(u.removed, 1);
+    const TextEdits = require('../src/renderer/textedits');
+    if (TextEdits.apply) assert.ok(TextEdits.apply(text, u.edits).startsWith('using System.Text;\nusing Core;\n\nvar b'));
+    cs.setText(program, 'using System.Xml;\nNope x;\n');
+    await assert.rejects(ask('usings', program, 1, 1), /has errors/);
+    cs.setText(program, null);
+  });
   await t.test('sees files added, changed and removed on disk', async () => {
     const extra = path.join(root, 'Core', 'Extra.cs');
     fs.writeFileSync(extra, 'namespace Core;\npublic class Extra { public int A => new Station().Count; }\n');

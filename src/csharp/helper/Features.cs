@@ -42,6 +42,7 @@ static class Features
             if (method is "hover" or "completion" or "signature" or "format") return null;
             throw new UserError(file.EndsWith(".razor", StringComparison.OrdinalIgnoreCase) ? "There is no C# name at the cursor." : "This file is not part of the loaded C# project.");
         }
+        async Task<int> End() => q["endLine"] == null ? -1 : Offset(await at.Doc.GetTextAsync(stop), (int)q["endLine"], (int?)q["endCol"] ?? 1);
         return method switch
         {
             "definition" => await Definition(sol, at, stop),
@@ -54,8 +55,9 @@ static class Features
             "hover" => await Hover(at, stop),
             "signature" => await Signature(at, stop),
             "format" => await Format(at.Doc, stop),
-            "actions" => await Actions.List(code, sol, at.Doc, at.Pos, stop),
-            "action" => await Actions.Run(code, sol, at.Doc, at.Pos, (string)q["title"], stop),
+            "usings" => await Usings(at.Doc, stop),
+            "actions" => await Actions.List(code, sol, at.Doc, at.Pos, await End(), stop),
+            "action" => await Actions.Run(code, sol, at.Doc, at.Pos, await End(), (string)q["title"], stop),
             _ => throw new UserError("Unknown request " + method),
         };
     }
@@ -552,11 +554,45 @@ static class Features
         return Empty(Regex.Replace(sb.ToString(), @"\s+", " ").Trim());
     }
 
+    // Takes out the using lines nothing needs and sorts the rest, System first.
+    static async Task<object> Usings(Document doc, CancellationToken stop)
+    {
+        if (doc is SourceGeneratedDocument) return null;
+        var text = await doc.GetTextAsync(stop);
+        var model = await doc.GetSemanticModelAsync(stop);
+        // With a name that is unknown or means something else there is no telling which using it needs.
+        if (model.GetDiagnostics(cancellationToken: stop).Any(d => d.Severity == DiagnosticSeverity.Error))
+            throw new UserError("This file has errors. Fix those first: a using may still be needed for them.");
+        var root = await doc.GetSyntaxRootAsync(stop);
+        var spans = model.GetDiagnostics(cancellationToken: stop).Where(d => d.Id == "CS8019").Select(d => d.Location.SourceSpan).ToList();
+        var unused = root.DescendantNodes(n => n is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax).OfType<UsingDirectiveSyntax>().Where(u => spans.Any(s => s.Contains(u.Span))).ToList();
+        var cuts = unused.Select(u =>
+        {
+            var line = text.Lines.GetLineFromPosition(u.SpanStart);
+            var last = text.Lines.GetLineFromPosition(u.Span.End);
+            bool alone = text.ToString(TextSpan.FromBounds(line.Start, u.SpanStart)).Trim() == "" && text.ToString(TextSpan.FromBounds(u.Span.End, last.End)).Trim() == "";
+            return new TextChange(alone ? TextSpan.FromBounds(line.Start, last.EndIncludingLineBreak) : u.Span, "");
+        }).ToList();
+        var after = text.WithChanges(cuts);
+        // All of them gone from the top: the empty lines below them go too.
+        if (cuts.Count > 0 && cuts[0].Span.Start == 0) { int n = 0; while (n < after.Length && after[n] is '\r' or '\n') n++; after = after.WithChanges(new TextChange(new TextSpan(0, n), "")); }
+        var next = await Formatter.OrganizeImportsAsync(doc.WithText(after), stop);
+        return new { removed = unused.Count, edits = await Changes(doc, next, stop) };
+    }
+
     static async Task<object> Format(Document doc, CancellationToken stop)
     {
         if (doc is SourceGeneratedDocument) return null;
         var next = await Formatter.FormatAsync(doc, cancellationToken: stop);
-        var text = await doc.GetTextAsync(stop);
-        return new { edits = (await next.GetTextChangesAsync(doc, stop)).Select(c => ToEdit(text, c)).ToList() };
+        return new { edits = await Changes(doc, next, stop) };
+    }
+
+    // Roslyn ends the lines it writes with \r\n; in a file that does not, half of one would become an empty line.
+    public static async Task<List<Edit>> Changes(Document before, Document after, CancellationToken stop)
+    {
+        var text = await before.GetTextAsync(stop);
+        var now = (await after.GetTextAsync(stop)).ToString();
+        if (now.Contains('\r') && !text.ToString().Contains('\r')) after = before.WithText(SourceText.From(now.Replace("\r\n", "\n"), text.Encoding));
+        return (await after.GetTextChangesAsync(before, stop)).Select(c => ToEdit(text, c)).ToList();
     }
 }

@@ -143,9 +143,10 @@ const CSharp = (() => {
     }, 20000);
   }
 
-  async function fix(tab, title) {
+  // range: the selection a refactoring is for; without it, a fix for the error at the cursor.
+  async function fix(tab, title, range) {
     const { file, ...p } = at(tab);
-    const r = await ask('action', file, { ...p, title });
+    const r = await ask('action', file, { ...p, ...range, title });
     if (r.error || r.cancelled) { tab.flash(r.error || 'Stopped.', null, 6000); return; }
     const files = r.result.files;
     // A change to this file alone shows itself; one that reaches further is shown first.
@@ -161,6 +162,21 @@ const CSharp = (() => {
     if (await tab.panel.preview(title, await Refactor.previewRows(files), { apply: 'Apply' })) await Refactor.applyAndTell(tab, title, files);
   }
 
+  async function usings(tab) {
+    const file = tab.tab.file, model = tab.editor.getModel(), version = model.getVersionId();
+    tab.flash('Looking at the usings…', null, 60000);
+    const r = await ask('usings', file, { line: 1, col: 1 });
+    if (r.error || r.cancelled) { tab.flash(r.error || 'Stopped.', null, 8000); return; }
+    if (!r.result || !r.result.edits.length) { tab.flash('The usings are tidy already.'); return; }
+    if (model !== tab.editor.getModel() || version !== model.getVersionId()) { tab.flash('Not changed: the file was edited meanwhile. Try again.'); return; }
+    model.pushStackElement();
+    tab.editor.executeEdits('usings', r.result.edits.map((e) => ({ range: rangeOf(e), text: e.newText })));
+    model.pushStackElement();
+    const n = r.result.removed;
+    tab.flash(n ? `Removed ${n} unused using${n === 1 ? '' : 's'}.` : 'Sorted the usings.');
+  }
+
+  const rangeAt = (r) => ({ line: r.startLineNumber, col: r.startColumn, endLine: r.endLineNumber, endCol: r.endColumn });
   const spanOf = (model, e) => {
     const a = model.getPositionAt(e.start), b = model.getPositionAt(e.end);
     return { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column };
@@ -313,12 +329,15 @@ const CSharp = (() => {
       },
     });
 
-    monaco.editor.registerCommand('rekih.csharp.fix', (_a, title) => { if (EditorTab.last) fix(EditorTab.last, title); });
+    monaco.editor.registerCommand('rekih.csharp.fix', (_a, title, range) => { if (EditorTab.last) fix(EditorTab.last, title, range); });
     monaco.languages.registerCodeActionProvider('csharp', {
       async provideCodeActions(model, range, ctx, token) {
-        if (!ctx.markers.length) return { actions: [], dispose() {} };
-        const r = await quiet(model, token, 'actions', { line: range.startLineNumber, col: range.startColumn }, 'actions');
-        return { actions: (r || []).map((title) => ({ title, kind: 'quickfix', diagnostics: ctx.markers, command: { id: 'rekih.csharp.fix', title, arguments: [title] } })), dispose() {} };
+        // Refactorings only when asked for (Ctrl+.): the light bulb would have them looked up at every step.
+        const asked = ctx.trigger === monaco.languages.CodeActionTriggerType.Invoke;
+        if (!ctx.markers.length && !asked) return { actions: [], dispose() {} };
+        const where = asked ? rangeAt(range) : null;
+        const r = await quiet(model, token, 'actions', where || { line: range.startLineNumber, col: range.startColumn }, 'actions');
+        return { actions: (r || []).map((title) => ({ title, kind: 'quickfix', diagnostics: ctx.markers, command: { id: 'rekih.csharp.fix', title, arguments: [title, where] } })), dispose() {} };
       },
     }, { providedCodeActionKinds: ['quickfix'] });
   }
@@ -371,7 +390,7 @@ const CSharp = (() => {
   const problems = () => ({ items: [...results.values()].flatMap((r) => r.items), needsRestore: [...results.values()].some((r) => r.needsRestore), error: [...results.values()].map((r) => r.error).find(Boolean),
     loading: [...states.values()].some((s) => s.loading) });
 
-  return { start, setOn, ask, fileRenamed, definition, references, problems, checkSoon, isCs, onProblems: (f) => watchers.add(f) };
+  return { start, setOn, ask, fileRenamed, usings, definition, references, problems, checkSoon, isCs, onProblems: (f) => watchers.add(f) };
 })();
 
 window.CSharp = CSharp;

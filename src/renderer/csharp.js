@@ -119,6 +119,30 @@ const CSharp = (() => {
     if (done.ok && picked.extra) await window.FileOps.rename(result.fileRename.from, result.fileRename.to);
   }
 
+  // A .cs file was renamed: a type in it that had the file's name can go along, with the usual preview.
+  async function fileRenamed(from, to) {
+    const name = (f) => f.split(/[\\/]/).pop().replace(/\.cs$/i, '');
+    const was = name(from), now = name(to), word = /^[\p{L}_][\p{L}\p{N}_]*$/u;
+    const tab = EditorTab.last;
+    if (!on || !tab || !/\.cs$/i.test(from) || !/\.cs$/i.test(to) || was === now || !word.test(was) || !word.test(now)) return;
+    const types = (items) => (items || []).flatMap((s) => (s.kind === 'namespace' ? types(s.kids) : ['class', 'struct', 'interface', 'enum'].includes(s.kind) ? [s] : []));
+    const find = async () => { const r = await ask('symbols', to); return r.error || r.cancelled ? [] : types(r.result); };
+    // The helper needs a moment to see the file under its new name.
+    let all = [];
+    for (let i = 0; i < 20 && !all.length; i++) { if (i) await new Promise((r) => setTimeout(r, 500)); all = await find(); }
+    const bare = (s) => s.name.replace(/<.*/s, '');
+    if (!all.some((s) => bare(s) === was) || all.some((s) => bare(s) === now)) return;
+    tab.flash(`The file is now ${now}.cs; ${was} in it keeps its name.`, {
+      text: `Rename ${was} to ${now} too`,
+      run: async () => {
+        const s = (await find()).find((x) => bare(x) === was);
+        if (!s) { tab.flash(`${was} is no longer in ${now}.cs.`); return; }
+        if (tab.tab.file !== to) await tab.openAt(to, s.at);
+        rename(tab, to, { lineNumber: s.at.line, column: s.at.col }, now);
+      },
+    }, 20000);
+  }
+
   async function fix(tab, title) {
     const { file, ...p } = at(tab);
     const r = await ask('action', file, { ...p, title });
@@ -347,7 +371,7 @@ const CSharp = (() => {
   const problems = () => ({ items: [...results.values()].flatMap((r) => r.items), needsRestore: [...results.values()].some((r) => r.needsRestore), error: [...results.values()].map((r) => r.error).find(Boolean),
     loading: [...states.values()].some((s) => s.loading) });
 
-  return { start, setOn, ask, definition, references, problems, checkSoon, isCs, onProblems: (f) => watchers.add(f) };
+  return { start, setOn, ask, fileRenamed, definition, references, problems, checkSoon, isCs, onProblems: (f) => watchers.add(f) };
 })();
 
 window.CSharp = CSharp;

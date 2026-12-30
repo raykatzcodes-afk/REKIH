@@ -47,7 +47,8 @@ const FileOps = {
   async askRename(tree, entry) {
     const name = await tree.askName(null, entry.name, entry);
     if (!name || name === entry.name) return;
-    await FileOps.rename(entry.path, entry.path.slice(0, -entry.name.length) + name);
+    const to = entry.path.slice(0, -entry.name.length) + name;
+    if (await FileOps.rename(entry.path, to) && !entry.dir) window.CSharp.fileRenamed(entry.path, to);
   },
 
   async rename(from, to) {

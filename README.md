@@ -95,6 +95,8 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 - **Build (Ctrl+Shift+B)** saves every open file first, then lists the errors under the editor; click one to go to its
   line. A file that is not saved is yellow with a dot on its tab, and the status line says so and saves it on a click.
   Two open files with the same name show their folders (`SlotState.cs App`, `SlotState.cs Lib`).
+- **Class and file names together**: F2 on a class offers to rename its file; renaming a `.cs` file in a list offers a
+  button to rename the class in it, with the usual list of changes first.
 - **Snippets**: type `prop`, `propg`, `ctor`, `for`, `foreach`, `if`, `while`, `cw`, `try`, `tryf` or `switch` and press
   Tab. In a test class also `fact` and `theory`.
 - **Run tests**: `Alt+T` runs the test the cursor is in, `Shift+Alt+T` every test in the file (also on the right-click

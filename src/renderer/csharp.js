@@ -171,11 +171,17 @@ const CSharp = (() => {
         // An answer that comes after more typing still counts: the editor filters it by what is there now.
         if (!r) return { suggestions: [] };
         const range = { startLineNumber: pos.lineNumber, endLineNumber: pos.lineNumber, startColumn: Math.max(1, pos.column - r.back), endColumn: pos.column + r.ahead };
+        const named = new Set(r.items.filter((i) => i.kind === 'keyword').map((i) => i.label));
+        const line = model.getLineContent(pos.lineNumber).slice(0, range.startColumn - 1);
+        const extra = model.getLanguageId() !== 'csharp' || typed ? [] : Snippets.extra(r.items, line, model.getValue(), model.getLineContent(pos.lineNumber).slice(line.length, pos.column - 1)).map((s) => ({
+          label: { label: s.label, description: s.detail }, kind: K.Snippet, insertText: s.insert, filterText: s.label, sortText: Snippets.before(s.label), range,
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+        }));
         return {
           incomplete: r.more,
-          suggestions: r.items.map((i) => {
+          suggestions: extra.concat(r.items.map((i) => {
             const text = i.insert ?? (i.label || '');
-            const s = { label: i.detail ? { label: i.label, description: i.detail } : i.label, kind: kinds[i.kind] ?? K.Text, insertText: text, filterText: i.filter ?? i.label, sortText: i.sort, preselect: !!i.preselect, range, index: i.i, at: posOf(pos) };
+            const s = { label: i.detail ? { label: i.label, description: i.detail } : i.label, kind: kinds[i.kind] ?? K.Text, insertText: text, filterText: i.filter ?? i.label, sortText: i.kind === 'snippet' && named.has(i.label) ? Snippets.before(i.label) : i.sort, preselect: !!i.preselect, range, index: i.i, at: posOf(pos) };
             const e = i.edit;
             if (e && e.line === pos.lineNumber && e.endLine === pos.lineNumber && e.col <= pos.column) {
               s.range = rangeOf(e);
@@ -186,11 +192,14 @@ const CSharp = (() => {
               s.insertText = esc(text.slice(0, i.caret)) + '$0' + esc(text.slice(i.caret));
               s.insertTextRules = monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
             }
+            // Roslyn has indented the lines already; the editor would do it a second time.
+            if (text.includes('\n')) s.insertTextRules = (s.insertTextRules || 0) | monaco.languages.CompletionItemInsertTextRule.KeepWhitespace;
             return s;
-          }),
+          })),
         };
       },
       async resolveCompletionItem(item, token) {
+        if (item.index == null) return item; // one of our own snippets
         const model = EditorTab.last && EditorTab.last.editor && EditorTab.last.editor.getModel();
         const r = model && await quiet(model, token, 'completionDetail', { ...item.at, item: item.index });
         return r ? { ...item, detail: r.detail, documentation: r.doc || undefined } : item;

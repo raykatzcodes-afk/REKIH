@@ -552,6 +552,7 @@ function startTerminal(r) {
   term.loadAddon(fit);
   term.open(host);
   r.term = term;
+  TermLinks.add(term, (file, at) => openInEditor(file, null, at));
   r.fit = fit;
 
   term.onData((d) => {

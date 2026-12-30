@@ -103,6 +103,8 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   variable, generate a constructor from the fields and more. **Shift+Alt+O** removes unused `using` lines and sorts the rest.
 - **Run (Ctrl+F5)** saves, builds and runs the project in a terminal tab (`Run App`), stopping its last run first. From a
   library or a test file it runs the program that uses it, and asks when there are several.
+- **Click a place in a file** in a terminal (`in C:\app\Slot.cs:line 12` of a crash, `Slot.cs(6,23)` of a build with its full
+  path) to open the file at that line.
 - **Run tests**: `Alt+T` runs the test the cursor is in, `Shift+Alt+T` every test in the file (also on the right-click
   menu). Failed ones come first with their message; click one to go to the line that failed. Stop and Run again are
   above the list. Works with xUnit, NUnit and MSTest projects that `dotnet test` can run.

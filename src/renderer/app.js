@@ -1100,6 +1100,7 @@ Commands.add('View', [
   ['view.problems', 'Problems', 'Ctrl+Shift+M', () => Problems.toggle(currentEditor()), 'always', inEditor],
 ]);
 
+EditorTab.onSaveAll = () => saveAll();
 async function saveAll() {
   const { docs, isDirty, saveDoc } = window.EditorDocs;
   let n = 0;

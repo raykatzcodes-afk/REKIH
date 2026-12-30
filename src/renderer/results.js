@@ -46,9 +46,11 @@ class ResultsPanel {
     this.el.hidden = false;
   }
 
+  // Away with it, leaving the keyboard where it is.
+  hide() { this.el.hidden = true; this.mode = null; }
+
   close() {
-    this.el.hidden = true;
-    this.mode = null;
+    this.hide();
     if (this.cancel) { const c = this.cancel; this.cancel = null; c(); }
     this.hooks.closed();
   }
@@ -106,11 +108,12 @@ class ResultsPanel {
   }
 
   // items: [{ severity, id, text, file, line, col }]; info: a line shown instead of an empty list.
-  problems(items, info, actions = []) {
-    const top = this.mode === 'problems' ? this.body.scrollTop : 0;
+  // mode: 'problems' is kept up to date as you type; 'build' stays what the last build said.
+  problems(items, info, actions = [], mode = 'problems', title = 'Problems') {
+    const top = this.mode === mode ? this.body.scrollTop : 0;
     const count = (s) => items.filter((i) => i.severity === s).length;
     const e = count('error'), w = count('warning');
-    this.show('problems', 'Problems', items.length ? `${e} error${e === 1 ? '' : 's'}, ${w} warning${w === 1 ? '' : 's'}` : '');
+    this.show(mode, title, items.length ? `${e} error${e === 1 ? '' : 's'}, ${w} warning${w === 1 ? '' : 's'}` : '');
     for (const [text, title, run] of actions) this.tools.append(this.button(text, title, run));
     this.body.replaceChildren();
     if (info || !items.length) this.body.append(this.make('div', 'rp-info', info || 'No problems found.'));

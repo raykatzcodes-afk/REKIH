@@ -92,6 +92,9 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   replaced (your cursor and scroll stay) and they glow purple for a few seconds. With unsaved edits of
   your own the agent's changes are merged in; only edits to the same lines bring up Reload or Keep mine,
   and saving first takes in the disk's newer changes, so a save never wipes out an agent's edit.
+- **Build (Ctrl+Shift+B)** saves every open file first, then lists the errors under the editor; click one to go to its
+  line. A file that is not saved is yellow with a dot on its tab, and the status line says so and saves it on a click.
+  Two open files with the same name show their folders (`SlotState.cs App`, `SlotState.cs Lib`).
 - **New C# files**: right-click a folder or file → **New ▸** → Class, Interface, Record, Enum, xUnit test class or
   Empty file (or "New class…" in the palette, F1). Type only the name; `Buffer<T>` makes `Buffer.cs`. The namespace
   comes from the folder and the project, written the way the project's other files do it, and the cursor is in the body.

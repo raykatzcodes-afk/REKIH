@@ -122,6 +122,9 @@ body.explorer-pinned #explorer { position: relative; transform: none; visibility
 .ftab { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 10px; border-radius: 5px; color: var(--dim); cursor: pointer; white-space: nowrap; flex: none; }
 .ftab:hover { background: #1f242d; color: var(--text); }
 .ftab.active { background: #232935; color: var(--text); }
+.ftab .where { color: var(--dim); font-size: 11px; }
+.ftab.dirty > span { color: #eed49f; }
+.st-part.unsaved { color: #eed49f; }
 .ftab.dirty > span::after { content: ' ●'; color: #eed49f; }
 .ftab .x { border: 0; background: transparent; color: var(--dim); cursor: pointer; width: 18px; height: 18px; border-radius: 4px; padding: 0; }
 .ftab .x:hover { background: #3a2329; color: var(--danger); }

@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { DOTNET, run, buildHelper, tail } = require('../dotnet');
 const { renderHtml, assetFinder } = require('./razor');
+const { parseBuild } = require('../msbuild');
 
 const SRC = path.join(__dirname, 'helper').replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
 const SOURCES = ['Program.cs', 'VSMicroRender.csproj'];
@@ -98,7 +99,7 @@ function createVsMicro(dataDir, { snapshot } = {}) {
     if (!proj) return { ok: false, error: 'No .csproj found above this file.' };
     const r = await run(DOTNET, ['build', proj, '--nologo', '-v', 'q', '-clp:NoSummary;ErrorsOnly'], { timeout: 600000, cwd: path.dirname(proj) });
     if (r.err && r.err.code === 'ENOENT') return { ok: false, project: proj, error: 'The .NET SDK (dotnet) is not installed.' };
-    return { ok: r.code === 0, project: proj, output: tail(r.stdout + r.stderr, 40) };
+    return { ok: r.code === 0, project: proj, output: tail(r.stdout + r.stderr, 40), problems: parseBuild(r.stdout + r.stderr, path.dirname(proj)) };
   }
 
   return { render, build, newestBuild, projectOf };

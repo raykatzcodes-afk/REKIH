@@ -497,7 +497,7 @@ class EditorTab {
   }
 
   async save() {
-    if (!this.tab.file) return;
+    if (!this.tab.file) return { ok: false, error: 'no file is open' };
     const file = this.tab.file;
     if (Settings.now.formatOnSave && isDirty(docs.get(file))) {
       const format = this.editor.getAction('editor.action.formatDocument');
@@ -505,6 +505,7 @@ class EditorTab {
     }
     const res = await saveDoc(file);
     this.flash(res.ok ? `Saved ${baseName(file)}` : `Not saved: ${res.error}`);
+    return res;
   }
 
   hasUnsaved() {
@@ -526,11 +527,33 @@ class EditorTab {
 
   async buildCs() {
     if (!hasDesign(this.tab.file)) return;
-    if (docs.get(this.tab.file) && isDirty(docs.get(this.tab.file))) await this.save();
-    this.flash('Building…');
-    const r = await window.ws.vsmicro.build(this.tab.file);
-    const first = (r.output || r.error || '').split(/\r?\n/).find((l) => /error/i.test(l)) || r.error || '';
-    this.flash(r.ok ? `Built ${baseName(r.project)}` : `Build failed: ${first.trim().slice(0, 200)}`);
+    const file = this.tab.file;
+    const saved = await this.saveForBuild();
+    if (saved == null) return;
+    this.flash(`${saved}Building…`, null, 600000);
+    const r = await window.ws.vsmicro.build(file);
+    if (this.panel.mode === 'build') this.panel.hide();
+    if (r.ok) { this.flash(`${saved}Built ${baseName(r.project)}`, null, 4000); return; }
+    this.showBuildErrors(r);
+  }
+
+  // A build and a test run read the files on disk, so everything open is saved first.
+  // -> what to say about it ('' when nothing had to be saved), or null when one could not be.
+  async saveForBuild() {
+    const dirty = [...docs].filter(([, d]) => isDirty(d)).map(([f]) => f);
+    for (const f of dirty) {
+      const r = f === this.tab.file ? await this.save() : await saveDoc(f);
+      if (!r.ok) { this.flash(`Not started: ${baseName(f)} could not be saved: ${r.error}`, null, 10000); return null; }
+    }
+    return dirty.length ? `Saved ${dirty.length === 1 ? baseName(dirty[0]) : `${dirty.length} files`}. ` : '';
+  }
+
+  // r: { project, output, error, problems } of a build that failed.
+  showBuildErrors(r) {
+    const errors = (r.problems || []).filter((p) => p.severity === 'error');
+    if (!errors.length) errors.push({ severity: 'error', id: '', text: (r.error || r.output || 'The build failed.').trim().slice(0, 2000), project: r.project ? baseName(r.project) : '' });
+    this.flash(`Build failed: ${errors.length} error${errors.length === 1 ? '' : 's'}`, null, 6000);
+    this.panel.problems(errors, '', [], 'build', `Build failed${r.project ? `: ${baseName(r.project)}` : ''}`);
   }
 
   // A short message in the status line; `action` ({ text, run }) puts a button beside it.
@@ -543,15 +566,17 @@ class EditorTab {
   }
 
   render() {
+    const names = TabNames.of([...docs.keys(), ...this.tab.files]);
     this.strip.replaceChildren(
       mkButton(this.tab.sidebar ? '⟨' : '⟩', 'Show or hide the file list', () => { this.toggleSidebar(); this.render(); }),
       ...this.tab.files.map((f) => {
         const doc = docs.get(f);
         const b = document.createElement('div');
         b.className = 'ftab' + (f === this.tab.file ? ' active' : '') + (doc && isDirty(doc) ? ' dirty' : '');
-        b.title = f;
+        b.title = f + (doc && isDirty(doc) ? '\nNot saved yet (Ctrl+S)' : '');
         const name = document.createElement('span');
-        name.textContent = baseName(f);
+        name.textContent = names.get(f).name;
+        if (names.get(f).folder) { const w = textSpan(names.get(f).folder); w.className = 'where'; name.append(' ', w); }
         const x = document.createElement('button');
         x.className = 'x';
         x.textContent = '×';
@@ -586,6 +611,10 @@ class EditorTab {
 
   renderStatus() {
     const parts = [];
+    const unsaved = [...docs].filter(([, d]) => isDirty(d)).map(([f]) => f);
+    if (unsaved.includes(this.tab.file)) parts.push({ text: '● Not saved', title: 'Save this file (Ctrl+S)', cls: 'unsaved', run: () => this.save() });
+    const more = unsaved.filter((f) => f !== this.tab.file);
+    if (more.length) parts.push({ text: `${more.length} other file${more.length === 1 ? '' : 's'} not saved`, title: `Save all\n${more.join('\n')}`, cls: 'unsaved', run: () => EditorTab.onSaveAll && EditorTab.onSaveAll() });
     if (this.tab.file) parts.push(this.tab.file);
     if (this.editor && this.editor.getModel()) {
       const pos = this.editor.getPosition();

@@ -30,6 +30,18 @@ function loadMonaco() {
         for (const [id, label, order] of [['undo', 'Undo', 1], ['redo', 'Redo', 2]]) {
           monaco.editor.addEditorAction({ id: `rekih.${id}`, label, contextMenuGroupId: '0_undo', contextMenuOrder: order, run: (ed) => ed.trigger('menu', id) });
         }
+        // Ctrl+D duplicates the line (or the selection), as in JetBrains editors; what Monaco had there,
+        // selecting the next match too, moves to Alt+J, also as in JetBrains.
+        const nextMatch = 'editor.action.addSelectionToNextFindMatch';
+        const ctrlD = monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyD;
+        monaco.editor.addKeybindingRules([
+          { keybinding: ctrlD, command: `-${nextMatch}` },
+          { keybinding: monaco.KeyMod.Alt | monaco.KeyCode.KeyJ, command: nextMatch, when: 'editorTextFocus' },
+        ]);
+        monaco.editor.addEditorAction({
+          id: 'rekih.duplicate', label: 'Duplicate line or selection', keybindings: [ctrlD], keybindingContext: 'editorTextFocus',
+          contextMenuGroupId: '0_undo', contextMenuOrder: 3, run: (ed) => ed.trigger('keyboard', 'editor.action.duplicateSelection'),
+        });
         resolve(monaco);
       }, reject);
     };

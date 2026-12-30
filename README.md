@@ -76,7 +76,7 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 - **Find in files**: Ctrl+Shift+F searches every file of the project. It starts from the variable selected in
   VSMicro, or the word at the editor's cursor, and looks in the repository or solution that file belongs to
   (what `.gitignore` leaves out is skipped). Click a result to open it at that line.
-- **Editor**: Ctrl+S saves. When Claude, Codex or Qwen change an open file, only the changed lines are
+- **Editor**: Ctrl+S saves, Ctrl+D duplicates the line or selection, Alt+J selects the next match too. When Claude, Codex or Qwen change an open file, only the changed lines are
   replaced (your cursor and scroll stay) and they glow purple for a few seconds. With unsaved edits of
   your own the agent's changes are merged in; only edits to the same lines bring up Reload or Keep mine,
   and saving first takes in the disk's newer changes, so a save never wipes out an agent's edit.

@@ -14,9 +14,14 @@ const { startOverseer } = require('./overseer/capture');
 const { createLogger } = require('./logger');
 const { APP_ID, windowDetails, repairShortcuts } = require('./taskbar');
 const { openAtClose, order, toOpen } = require('./reopen');
-const { searchFiles, rootFor } = require('./search');
+const { listFiles, searchFiles, rootFor } = require('./search');
 const { createVsMicro } = require('./vsmicro/host');
 const { snapshot } = require('./vsmicro/snapshot');
+const { createCsharp } = require('./csharp/host');
+const edits = require('./edits');
+const git = require('./git');
+const fileops = require('./fileops');
+const { createSettings } = require('./settings');
 
 // The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
 // outside the app archive (asarUnpack), where a plain Node can run it.
@@ -243,6 +248,15 @@ ipcMain.handle('fs:write', async (_e, file, text) => {
   }
 });
 
+ipcMain.handle('fs:create', (_e, dir, name, folder) => fileops.create(dir, String(name), !!folder));
+ipcMain.handle('fs:rename', (_e, from, to) => fileops.rename(from, to));
+ipcMain.handle('fs:trash', async (_e, p) => {
+  try { await shell.trashItem(path.normalize(p)); return { ok: true }; } catch (err) { return { ok: false, error: err.message || 'It is in use or protected.' }; }
+});
+let settings = null;
+const prefs = () => settings || (settings = createSettings(app.getPath('userData')));
+ipcMain.handle('settings:get', () => prefs().get());
+ipcMain.handle('settings:set', (_e, patch) => { const s = prefs().set(patch); sendAll('settings:changed', s); return s; });
 ipcMain.on('fs:reveal', (_e, file) => shell.showItemInFolder(file));
 ipcMain.handle('fs:expand', (_e, p) => expandHome(p));
 ipcMain.handle('fs:pickFolder', async (e, start) => {
@@ -257,12 +271,28 @@ ipcMain.handle('search:files', async (e, root, query, opts) => {
   searches.set(id, n);
   try { return await searchFiles(expandHome(root), String(query), opts || {}, () => searches.get(id) !== n); } catch (err) { return { error: err.message, files: [], count: 0 }; }
 });
+ipcMain.handle('search:list', (_e, root) => listFiles(expandHome(root)));
 ipcMain.handle('search:rootFor', (_e, file, fallback) => rootFor(file && expandHome(file), expandHome(fallback)));
 
 ipcMain.handle('fs:pickFile', async (e, start, filters) => {
   const r = await dialog.showOpenDialog(windowOf(e.sender), { defaultPath: expandHome(start || '~'), properties: ['openFile'], filters: filters || [] });
   return r.canceled ? null : r.filePaths[0];
 });
+
+// ---------- C# in the editor (rename, definitions, errors), and changes to many files ----------
+let csharp = null;
+const cs = () => csharp || (csharp = createCsharp(app.getPath('userData'), { onEvent: (target, state) => sendAll('csharp:state', target, state) }));
+ipcMain.handle('csharp:ask', (e, method, params, key) => cs().ask(String(method), { ...params, file: path.normalize(params.file) }, key && `${e.sender.id}:${key}`));
+ipcMain.on('csharp:stop', () => { if (csharp) csharp.stop(); });
+ipcMain.handle('csharp:restore', (_e, file) => cs().restore(path.normalize(file)));
+ipcMain.on('csharp:text', (_e, file, text) => cs().setText(path.normalize(file), text));
+ipcMain.handle('edits:apply', (_e, files) => edits.applyToFiles(files));
+ipcMain.handle('edits:undo', (_e, id) => edits.undo(id));
+ipcMain.handle('git:status', (_e, p) => git.status(expandHome(p)));
+ipcMain.handle('git:show', (_e, file, at, from) => git.show(file, at === '' ? '' : 'HEAD', from));
+ipcMain.handle('git:stage', (_e, root, files) => git.stage(root, files));
+ipcMain.handle('git:unstage', (_e, root, files) => git.unstage(root, files));
+ipcMain.handle('git:commit', (_e, root, message) => git.commit(root, message));
 
 // ---------- VSMicro: WinForms and Blazor previews ----------
 const vsm = () => vsmicro || (vsmicro = createVsMicro(app.getPath('userData'), { snapshot }));
@@ -363,6 +393,7 @@ function createWindow(key = '') {
       contextIsolation: true,
       sandbox: true,
       webviewTag: true,
+      ...(process.env.AIWS_OFFSCREEN ? { backgroundThrottling: false } : {}),
     },
   });
   const wcId = win.webContents.id;
@@ -374,7 +405,8 @@ function createWindow(key = '') {
   win.on('focus', () => { focus = win; const w = windows.get(wcId); if (w) { w.used = Date.now(); if (!quitting) rememberWindows(); } });
   win.once('ready-to-show', () => {
     // A test copy (AIWS_PROFILE) opens behind other windows without taking the focus.
-    if (process.env.AIWS_PROFILE) win.showInactive();
+    if (process.env.AIWS_PROFILE && process.env.AIWS_OFFSCREEN) { win.setSkipTaskbar(true); win.setPosition(-12000, -12000); win.showInactive(); }
+    else if (process.env.AIWS_PROFILE) win.showInactive();
     else { win.maximize(); win.show(); }
   });
   // Not 'did-start-loading' for killing old terminals: it also fires when a browser tab loads,
@@ -430,7 +462,7 @@ function createWindow(key = '') {
     setTimeout(async () => {
       if (win.isDestroyed()) return;
       try { await require(path.resolve(process.env.AIWS_SCRIPT))(win, debugLog); } catch (err) { debugLog('script failed: ' + err.stack); }
-    }, 8000);
+    }, Number(process.env.AIWS_SCRIPT_DELAY) || 8000);
   }
   if (process.env.AIWS_SCREENSHOT) {
     setTimeout(async () => {
@@ -507,7 +539,7 @@ function claimDataFolder() {
     fs.mkdirSync(dir, { recursive: true });
     app.setPath('userData', dir);
     if (!app.requestSingleInstanceLock()) continue;
-    for (const f of ['workspace.json', 'logging.json']) {
+    for (const f of ['workspace.json', 'logging.json', 'settings.json']) {
       try { fs.copyFileSync(path.join(main, f), path.join(dir, f), fs.constants.COPYFILE_EXCL); } catch { /* has its own, or none to copy */ }
     }
     return true;
@@ -520,6 +552,8 @@ if (!claimDataFolder()) {
 } else {
   // AIWS_PROFILE=<folder>: a separate copy with its own saved layout (tests run beside the real one).
 if (process.env.AIWS_PROFILE) app.setPath('userData', process.env.AIWS_PROFILE);
+// AIWS_OFFSCREEN=1 (with AIWS_PROFILE): the test copy's window stays off the screen but still draws.
+if (process.env.AIWS_OFFSCREEN) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 // Browser tabs present themselves as plain Chrome: with "Electron/..." and the app name in the
 // user agent, sites such as Google treat the tab as an unknown browser (and push Chrome on it).
@@ -573,5 +607,5 @@ function adoptOldLayout() {
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('window-all-closed', () => { killAll(); app.quit(); });
-  app.on('will-quit', () => { if (logger) logger.stop(); });
+  app.on('will-quit', () => { if (logger) logger.stop(); if (csharp) csharp.stop(); });
 }

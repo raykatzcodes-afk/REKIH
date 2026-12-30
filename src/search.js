@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const { looksBinary } = require('./core');
+const { matcher, fileFilter } = require('./renderer/textmatch');
 
 const SKIP = new Set(['.git', 'node_modules', 'bin', 'obj', '.vs', '.idea', '.gradle', '__pycache__', '.venv', 'dist', 'target']);
 const MAX_BYTES = 2 * 1024 * 1024, MAX_FILES = 50000, MAX_HITS = 2000, MAX_LINE = 300;
@@ -46,18 +47,19 @@ async function walk(root) {
   return out;
 }
 
-function matcher(query, { word = false, matchCase = false } = {}) {
-  let src = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (word) src = `(?<![\\p{L}\\p{N}_])${src}(?![\\p{L}\\p{N}_])`;
-  return new RegExp(src, matchCase ? 'gu' : 'giu');
+// The project's files, as paths from `root` (what .gitignore leaves out is not there).
+async function listFiles(root) {
+  if (!exists(root)) return { root, files: [] };
+  const list = (exists(path.join(root, '.git')) && await gitFiles(root)) || await walk(root);
+  return { root, files: list.slice(0, MAX_FILES).map((f) => path.relative(root, f)) };
 }
 
 // { root, files: [{ path, rel, hits: [{ line, col, len, text, at }] }], count, more }. `at` is where the
 // match starts in `text`, which is cut short on very long lines. cancelled(): a newer search began.
 async function searchFiles(root, query, opts = {}, cancelled = () => false) {
   if (!query || !exists(root)) return { root, files: [], count: 0, more: false };
-  const re = matcher(query, opts);
-  const list = ((exists(path.join(root, '.git')) && await gitFiles(root)) || await walk(root)).sort((a, b) => a.localeCompare(b));
+  const re = matcher(query, opts), wanted = fileFilter(opts.only);
+  const list = ((exists(path.join(root, '.git')) && await gitFiles(root)) || await walk(root)).filter((f) => wanted(path.relative(root, f))).sort((a, b) => a.localeCompare(b));
   const found = new Array(list.length);
   let count = 0, next = 0;
   const work = async () => {
@@ -73,6 +75,7 @@ async function searchFiles(root, query, opts = {}, cancelled = () => false) {
       const lines = buf.toString('utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
       for (let n = 0; n < lines.length && count < MAX_HITS; n++) {
         for (const m of lines[n].matchAll(re)) {
+          if (!m[0]) continue; // a regular expression that matches nothing
           // Without its indent; a match further along starts the row shortly before it, to be in view.
           const indent = Math.min(m.index, lines[n].length - lines[n].trimStart().length);
           const cut = m.index - indent > 24;
@@ -88,4 +91,4 @@ async function searchFiles(root, query, opts = {}, cancelled = () => false) {
   return { root, files: found.filter(Boolean), count, more: count >= MAX_HITS };
 }
 
-module.exports = { searchFiles, rootFor, matcher };
+module.exports = { listFiles, searchFiles, rootFor, matcher };

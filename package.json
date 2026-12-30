@@ -43,10 +43,20 @@
             "src/vsmicro/helper/**/*",
             "src/vsmicro/razor-helper/**/*",
             "src/addons.js",
+            "src/csharp/helper/**/*",
             "src/dotnet.js",
             "src/renderer/layout.js",
             "src/renderer/termlog.js",
             "bin/**/*"
+        ],
+        "extraResources": [
+            {
+                "from": "src",
+                "to": "app.asar.unpacked/src",
+                "filter": [
+                    "**/*.csproj"
+                ]
+            }
         ],
         "win": {
             "target": [

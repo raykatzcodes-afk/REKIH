@@ -24,6 +24,8 @@ function loadMonaco() {
           colors: {
             'editor.background': '#0f1115', 'editorGutter.background': '#0f1115',
             'editor.lineHighlightBackground': '#171b22', 'editorLineNumber.foreground': '#4b5260',
+            'input.foreground': '#d7dae0', 'input.background': '#0f1115', 'input.border': '#3a4050', 'focusBorder': '#4fd1a5',
+            'editorWidget.background': '#171b22', 'editorWidget.foreground': '#d7dae0', 'editorSuggestWidget.background': '#171b22', 'editorHoverWidget.background': '#171b22',
           },
         });
         monacoApi = monaco;
@@ -56,6 +58,19 @@ function loadMonaco() {
 const docs = new Map(); // path -> { model, savedAlt, mtimeMs, users, conflict, base }
 // base: the text last loaded from or saved to the disk (the common ancestor for merging).
 let monacoApi = null;
+
+// The key an open file is stored under, for a path that may be spelled another way (Windows ignores case).
+const pathKey = (p) => (window.ws.platform === 'win32' ? p.replace(/\//g, '\\').toLowerCase() : p);
+function docPath(file) {
+  if (docs.has(file)) return file;
+  const k = pathKey(file);
+  for (const f of docs.keys()) if (pathKey(f) === k) return f;
+  return file;
+}
+
+// Told about open files (csharp.js, git marks): { opened(file, doc), changed(file, doc), closed(file, doc), saved(file, doc) }.
+const docHooks = [];
+const tellHooks = (what, file, doc) => { for (const h of docHooks) if (h[what]) h[what](file, doc); };
 
 function isDirty(doc) {
   return doc.model.getAlternativeVersionId() !== doc.savedAlt;
@@ -96,9 +111,18 @@ async function openDoc(monaco, file) {
   if (res.error) return { error: res.error };
   if (res.binary) return { error: 'This is a binary file, so it cannot be edited here.' };
   if (res.tooBig) return { error: `This file is ${(res.size / 1048576).toFixed(1)} MB; the editor opens files up to 5 MB.` };
-  const model = monaco.editor.createModel(res.text, languageFor(monaco, file, res.text), monaco.Uri.file(file));
-  doc = { model, savedAlt: model.getAlternativeVersionId(), mtimeMs: res.mtimeMs, users: 1, conflict: false, base: model.getValue() };
+  if (docs.has(file)) { doc = docs.get(file); doc.users++; return { doc }; } // opened twice at once
+  // The byte order mark many Visual Studio files start with is kept aside and written back on saving.
+  const bom = res.text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const uri = monaco.Uri.file(file);
+  let model = monaco.editor.getModel(uri); // left by a look at a definition (lookModel)
+  if (model) model.setValue(res.text.slice(bom.length));
+  else model = monaco.editor.createModel(res.text.slice(bom.length), languageFor(monaco, file, res.text), uri);
+  model.detectIndentation(true, Settings.indent(model.getLanguageId()));
+  doc = { model, savedAlt: model.getAlternativeVersionId(), mtimeMs: res.mtimeMs, users: 1, conflict: false, base: model.getValue(), bom };
   docs.set(file, doc);
+  model.onDidChangeContent(() => { if (docs.get(file) === doc) tellHooks('changed', file, doc); });
+  tellHooks('opened', file, doc);
   return { doc };
 }
 
@@ -106,7 +130,20 @@ function releaseDoc(file) {
   const doc = docs.get(file);
   if (!doc) return;
   doc.users--;
-  if (doc.users <= 0) { doc.model.dispose(); docs.delete(file); }
+  if (doc.users <= 0) { docs.delete(file); tellHooks('closed', file, doc); doc.model.dispose(); }
+}
+
+// A model of a file nobody has open, so the editor can show a definition in it (Ctrl+hover, peek).
+async function lookModel(file) {
+  const uri = monacoApi.Uri.file(file);
+  if (monacoApi.editor.getModel(uri)) return true;
+  const res = await window.ws.files.read(file);
+  if (res.text == null) return false;
+  if (!monacoApi.editor.getModel(uri)) {
+    const m = monacoApi.editor.createModel(res.text.replace(/^\uFEFF/, ''), languageFor(monacoApi, file, res.text), uri);
+    setTimeout(() => { if (!m.isDisposed() && docs.get(docPath(file))?.model !== m) m.dispose(); }, 60000);
+  }
+  return true;
 }
 
 async function saveDoc(file) {
@@ -121,12 +158,13 @@ async function saveDoc(file) {
     }
   }
   const text = doc.model.getValue();
-  const res = await window.ws.files.write(file, text);
+  const res = await window.ws.files.write(file, doc.bom + text);
   if (res.ok) {
     doc.savedAlt = doc.model.getAlternativeVersionId();
     doc.mtimeMs = res.mtimeMs;
     doc.conflict = false;
     doc.base = text;
+    tellHooks('saved', file, doc);
   }
   if (window.logEvent) {
     const lines = doc.model.getLineCount();
@@ -162,7 +200,7 @@ async function keepMine(file) {
 
 // The disk's text with the model's line endings, so a CRLF file does not differ on every line.
 function sameEol(doc, text) {
-  return text.replace(/\r?\n/g, doc.model.getEOL());
+  return text.replace(/^\uFEFF/, '').replace(/\r?\n/g, doc.model.getEOL());
 }
 
 // Replaces only the changed ranges (cursor and scroll stay), then marks the new lines for a while.
@@ -302,6 +340,7 @@ class EditorTab {
     this.tree = new FileTree(this.side, tab.root, {
       onRoot: (root) => { tab.root = root; this.renderRoot(); this.onChange(); },
       onSelect: (e) => { if (!e.dir) this.open(e.path); },
+      onContext: (e, ev) => showMenu([...(e && !e.dir ? [['Open', () => this.open(e.path)]] : []), ...FileOps.items(this.tree, e), ...(e ? ['-', ['Show in file manager', () => window.ws.files.reveal(e.path)], ['Copy path', () => navigator.clipboard.writeText(e.path)]] : [])], ev.clientX, ev.clientY),
     });
     this.tree.setRoot(tab.root).then(() => this.renderRoot());
 
@@ -320,7 +359,11 @@ class EditorTab {
     this.surface.appendChild(this.empty);
     this.status = document.createElement('div');
     this.status.className = 'editor-status';
-    mainCol.append(this.strip, this.bar, this.surface, this.status);
+    this.panel = new ResultsPanel({
+      open: (p) => this.openAt(p.file, p),
+      closed: () => { if (this.editor && this.editor.getModel()) this.editor.focus(); },
+    });
+    mainCol.append(this.strip, this.bar, this.surface, this.panel.el, this.status);
     this.el.append(this.side, mainCol);
     hostEl.appendChild(this.el);
 
@@ -328,16 +371,14 @@ class EditorTab {
     // open() must not wait for `ready`: reopening the saved files calls open(), which would wait on itself.
     this.created = loadMonaco().then((monaco) => {
       this.monaco = monaco;
-      this.editor = monaco.editor.create(this.surface, {
-        theme: 'aiws', automaticLayout: true, fontSize: 13, minimap: { enabled: true },
-        fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, Menlo, monospace',
-        scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 2, model: null,
-      });
+      this.editor = monaco.editor.create(this.surface, { ...this.editorOptions(), model: null });
       this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => this.save());
       // C# and Razor: Ctrl+Shift+B builds the file's project (dotnet build), F7 shows the form in VSMicro.
       this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyB, () => this.buildCs());
       this.editor.addCommand(monaco.KeyCode.F7, () => this.design());
-      this.editor.onDidChangeCursorPosition(() => this.renderStatus());
+      for (const f of EditorTab.setups) f(this, monaco);
+      this.editor.onDidFocusEditorText(() => { EditorTab.last = this; });
+      this.editor.onDidChangeCursorPosition(() => { this.renderStatus(); this.notePlace(); });
       this.editor.onDidChangeModelContent(() => EditorTab.refreshAll());
     });
     const saved = { files: tab.files.slice(), file: tab.file };
@@ -347,6 +388,14 @@ class EditorTab {
       .then(() => { if (saved.file && tab.files.includes(saved.file)) this.show(saved.file); })
       .catch((err) => { this.empty.textContent = `The editor could not start: ${err.message}`; });
     this.render();
+  }
+
+  editorOptions() {
+    return {
+      theme: 'aiws', automaticLayout: true, ...Settings.options(),
+      fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, Menlo, monospace',
+      scrollBeyondLastLine: false, renderWhitespace: 'selection', tabSize: 2,
+    };
   }
 
   renderRoot() {
@@ -364,6 +413,7 @@ class EditorTab {
   async open(file, quiet) {
     await this.created;
     if (!this.monaco) return;
+    file = docPath(file);
     if (!this.tab.files.includes(file)) {
       const r = await openDoc(this.monaco, file);
       if (r.error) {
@@ -376,12 +426,26 @@ class EditorTab {
     this.show(file);
   }
 
-  // Opens a file with a search result selected: at = { line, col, len }.
+  // Opens a file with a place selected: at = { line, col, len } or { line, col, endLine, endCol }.
   async openAt(file, at) {
+    file = docPath(file);
     await this.open(file);
     if (this.tab.file !== file || !this.editor) return;
-    this.editor.setSelection({ startLineNumber: at.line, startColumn: at.col, endLineNumber: at.line, endColumn: at.col + at.len });
+    this.editor.setSelection({ startLineNumber: at.line, startColumn: at.col, endLineNumber: at.endLine || at.line, endColumn: at.endCol || at.col + (at.len || 0) });
     this.editor.revealLineInCenter(at.line);
+  }
+
+  // For Back and Forward. A file just being shown counts once its cursor is where it was.
+  notePlace() {
+    if (EditorTab.hold) return; // stepping through the undo history (takeDisk) is not moving around
+    const pos = this.editor && this.editor.getModel() && this.editor.getPosition();
+    if (pos && this.tab.file && !this.showing && EditorTab.onPlace) EditorTab.onPlace(this, { file: this.tab.file, line: pos.lineNumber, col: pos.column });
+  }
+
+  // The next file along the top (by: 1) or the one before (-1).
+  cycle(by) {
+    const { files, file } = this.tab;
+    if (files.length > 1) this.show(files[(files.indexOf(file) + by + files.length) % files.length]);
   }
 
   // What Find in files starts from: the selected text, else the word at the cursor.
@@ -396,11 +460,15 @@ class EditorTab {
   show(file) {
     const doc = docs.get(file);
     if (!doc || !this.editor) return;
+    DiffView.close(this);
     if (this.tab.file && this.editor.getModel()) this.viewStates.set(this.tab.file, this.editor.saveViewState());
     this.tab.file = file;
+    this.showing = true;
     this.editor.setModel(doc.model);
     const vs = this.viewStates.get(file);
     if (vs) this.editor.restoreViewState(vs);
+    this.showing = false;
+    this.notePlace();
     this.empty.hidden = true;
     this.editor.focus();
     if (this.tree.selected !== file) this.tree.markSelected(file);
@@ -414,6 +482,7 @@ class EditorTab {
         !confirm(`${baseName(file)} has unsaved changes. Close it anyway?`)) return;
     const i = this.tab.files.indexOf(file);
     if (i < 0) return;
+    DiffView.close(this);
     this.tab.files.splice(i, 1);
     this.viewStates.delete(file);
     if (this.tab.file === file) {
@@ -429,8 +498,13 @@ class EditorTab {
 
   async save() {
     if (!this.tab.file) return;
-    const res = await saveDoc(this.tab.file);
-    this.flash(res.ok ? `Saved ${baseName(this.tab.file)}` : `Not saved: ${res.error}`);
+    const file = this.tab.file;
+    if (Settings.now.formatOnSave && isDirty(docs.get(file))) {
+      const format = this.editor.getAction('editor.action.formatDocument');
+      if (format && format.isSupported()) await Promise.race([format.run().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+    }
+    const res = await saveDoc(file);
+    this.flash(res.ok ? `Saved ${baseName(file)}` : `Not saved: ${res.error}`);
   }
 
   hasUnsaved() {
@@ -439,7 +513,10 @@ class EditorTab {
 
   dispose() {
     EditorTab.all.delete(this);
+    DiffView.close(this);
+    this.tree.dispose();
     for (const f of this.tab.files) releaseDoc(f);
+    if (EditorTab.last === this) EditorTab.last = null;
     if (this.editor) this.editor.dispose();
   }
 
@@ -456,10 +533,12 @@ class EditorTab {
     this.flash(r.ok ? `Built ${baseName(r.project)}` : `Build failed: ${first.trim().slice(0, 200)}`);
   }
 
-  flash(text) {
+  // A short message in the status line; `action` ({ text, run }) puts a button beside it.
+  flash(text, action, ms = action ? 12000 : 2500) {
     this.flashText = text;
+    this.flashAction = action;
     clearTimeout(this.flashTimer);
-    this.flashTimer = setTimeout(() => { this.flashText = null; this.renderStatus(); }, 2500);
+    this.flashTimer = setTimeout(() => { this.flashText = null; this.flashAction = null; this.renderStatus(); }, ms);
     this.renderStatus();
   }
 
@@ -513,7 +592,54 @@ class EditorTab {
       if (pos) parts.push(`Ln ${pos.lineNumber}, Col ${pos.column}`);
       parts.push(this.editor.getModel().getLanguageId());
     }
-    this.status.textContent = this.flashText || parts.join('   ·   ') || 'Ctrl+S saves';
+    if (!this.flashText) for (const f of EditorTab.statusParts) { const p = f(this); if (p) parts.push(p); }
+    this.status.replaceChildren(this.flashText || (parts.length ? '' : 'Ctrl+S saves'));
+    // Parts are text, or { text, title, run, cls } for one that can be clicked.
+    if (this.flashText) { if (this.flashAction) this.status.append(' ', mkButton(this.flashAction.text, '', () => { const a = this.flashAction; this.flash('…'); a.run(); }, 'ghost small')); return; }
+    parts.forEach((p, i) => {
+      if (i) this.status.append('   ·   ');
+      if (typeof p === 'string') { this.status.append(p); return; }
+      const b = mkButton(p.text, p.title || '', p.run, 'st-part ' + (p.cls || ''));
+      this.status.append(b);
+    });
+  }
+
+  // An open file was renamed: every tab shows it under its new name, unsaved edits and undo-able text kept.
+  static async moved(from, to) {
+    const old = docs.get(from);
+    if (!old || !monacoApi) return;
+    const text = old.model.getValue(), dirty = isDirty(old), users = old.users;
+    const r = await openDoc(monacoApi, to);
+    if (r.error) return;
+    r.doc.users += users - 1;
+    if (dirty) {
+      applyEdits(r.doc, LineDiff.edits(r.doc.model.getValue(), text));
+      // Still compared with what was on disk when these edits began, so a change made since is not lost.
+      Object.assign(r.doc, { base: old.base, mtimeMs: old.mtimeMs, conflict: old.conflict });
+    }
+    for (const t of EditorTab.all) {
+      const i = t.tab.files.indexOf(from);
+      if (i < 0) continue;
+      const shown = t.tab.file === from;
+      const view = shown ? t.editor.saveViewState() : t.viewStates.get(from);
+      if (shown) DiffView.close(t);
+      t.viewStates.delete(from);
+      if (view) t.viewStates.set(to, view);
+      t.tab.files[i] = to;
+      if (shown) { t.tab.file = to; t.showing = true; t.editor.setModel(r.doc.model); if (view) t.editor.restoreViewState(view); t.showing = false; }
+      t.onChange();
+    }
+    docs.delete(from);
+    tellHooks('closed', from, old);
+    old.model.dispose();
+    EditorTab.refreshAll();
+  }
+
+  // An open file was deleted: it closes everywhere, without asking again.
+  static gone(file) {
+    const doc = docs.get(file);
+    if (doc) doc.savedAlt = doc.model.getAlternativeVersionId();
+    for (const t of [...EditorTab.all]) if (t.tab.files.includes(file)) t.close(file);
   }
 
   static refreshAll() {
@@ -522,6 +648,9 @@ class EditorTab {
   }
 }
 EditorTab.all = new Set();
+EditorTab.last = null; // the one typed in last
+EditorTab.setups = []; // (tab, monaco) => {}: run for every new editor
+EditorTab.statusParts = []; // (tab) => text or { text, title, run, cls }, shown in the status line
 
 function baseName(p) {
   return p.split(/[\\/]/).pop();
@@ -555,4 +684,5 @@ window.ws.onEdit((what) => {
 });
 
 window.EditorTab = EditorTab;
+window.EditorDocs = { docs, hooks: docHooks, docPath, pathKey, isDirty, saveDoc, applyEdits, lookModel, languageFor, monaco: () => monacoApi };
 window.loadMonaco = loadMonaco;

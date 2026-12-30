@@ -75,11 +75,34 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   file to edit it.
 - **Find in files**: Ctrl+Shift+F searches every file of the project. It starts from the variable selected in
   VSMicro, or the word at the editor's cursor, and looks in the repository or solution that file belongs to
-  (what `.gitignore` leaves out is skipped). Click a result to open it at that line.
-- **Editor**: Ctrl+S saves, Ctrl+D duplicates the line or selection, Alt+J selects the next match too. When Claude, Codex or Qwen change an open file, only the changed lines are
+  (what `.gitignore` leaves out is skipped). Click a result to open it at that line. `ab|` matches whole
+  words, `Aa` upper and lower case, `.*` a regular expression, and "Only in files" narrows it (`*.cs, !*.Designer.cs`).
+- **Replace in files**: Ctrl+Shift+H. **Replace…** lists every line that will change, before and after, with a
+  tick box for each file; nothing is written until you press **Replace** there, and **Undo** in the status
+  line puts it back. This replaces text. To rename something in C#, use F2 instead.
+- **Go to file (Ctrl+P)**: type part of a name (`msf` finds `MainStationForm.cs`), or `Main.cs:40` for a
+  line. In the same box, `>` runs a command, `:` goes to a line and `#` finds a C# class or member.
+- **Command palette (F1)**: every command of REKIH and of the editor, with its shortcut. (Ctrl+Shift+P
+  stays picture-in-picture.)
+- **Getting around**: Ctrl+G goes to a line, Ctrl+Shift+O to a symbol in the file, Ctrl+T to a C# symbol
+  anywhere in the project. **Alt+Left** and **Alt+Right** go back and forward through the places you were.
+  Ctrl+Tab and Ctrl+Shift+Tab switch between the open files, Ctrl+W closes one.
+- **Editor**: Ctrl+S saves, Ctrl+D duplicates the line or selection, Alt+J selects the next match too.
+  When Claude, Codex or Qwen change an open file, only the changed lines are
   replaced (your cursor and scroll stay) and they glow purple for a few seconds. With unsaved edits of
   your own the agent's changes are merged in; only edits to the same lines bring up Reload or Keep mine,
   and saving first takes in the disk's newer changes, so a save never wipes out an agent's edit.
+- **New, rename, delete**: right-click in a file list, or Ctrl+N, F2 and Delete. A new `.cs` file in a project
+  starts with its namespace and a class of that name; `Models/Station.cs` makes the folder too. Deleting moves
+  to the Recycle Bin after asking. A renamed file stays open with its unsaved edits. Renaming a file does not
+  rename what is inside it (F2 on the class offers to do both).
+- **Settings (Ctrl+,)**: font size, indent, wrapping (Alt+Z), the minimap, formatting when you save, saving by
+  itself (off unless you turn it on), and C# help. They apply to every window at once.
+- **Git changes**: Ctrl+Shift+G (or `±` in the Files drawer) lists what changed since the last commit, with the
+  branch. Click a file to compare it with the last commit; the right side is the open file, so you can edit it
+  there. `+` stages a file, `−` unstages it, and **Commit** commits what is staged. REKIH never pushes, pulls,
+  switches branches or discards changes. In the editor, lines added (green), changed (blue) and removed (red)
+  since the last commit are marked beside the line numbers; Alt+F3 and Shift+Alt+F3 go through them.
 - **Picture-in-picture**: the picture icon (or Ctrl+Shift+P) shows another window (music, a game)
   or one of your tabs in a small box at the bottom right. Drag its title bar to move it, its
   top-left corner to resize it.
@@ -90,7 +113,8 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
   can still chat. The agent asks for a 32k context so thinking models don't lose the question.
 - **Terminals**: Ctrl+C copies selected text, Ctrl+V pastes, right-click copies or pastes. When a
   program exits, press Enter to start it again.
-- **Shortcuts**: Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+F find in files, Ctrl+Shift+P picture-in-picture.
+- **Shortcuts**: Shift+F1 (or bird menu → Shortcuts…) lists them all, with a search box. Ctrl+Shift+T new terminal, Ctrl+Shift+E files, Ctrl+Shift+F find in files, Ctrl+Shift+P picture-in-picture.
+  These work everywhere. The others, such as Ctrl+P and F1, go to the terminal when you are typing in one.
 - Your layout is saved automatically. **Reset layout** brings back the default.
 
 ## The overseer: `rekih client`
@@ -249,6 +273,42 @@ as Visual Studio's designer would, without the designer. For sanity checks, not 
   data folder. Like the Visual Studio designer, it runs the project's own form code, so only open
   projects you trust.
 
+## C# in the editor
+
+For `.cs` files, and the C# inside `.razor` files. The answers come from Roslyn, the C# compiler's own
+code model, not from searching text.
+
+- **Rename (F2)**: type the new name, then look through the list of every line that will change, in every
+  project of the solution and in `.razor` files, and press **Rename** (Enter). It says when the new name
+  would cause a compile error. A file you have open is changed in the editor: it is saved if it had no
+  unsaved edits, and otherwise left unsaved for you. Other files are changed on disk, all or none.
+  **Undo** in the status line puts everything back.
+- **Go to definition (F12)** or Ctrl+click, **find all references (Shift+F12)**, **implementations and
+  overrides (Ctrl+F12)**.
+- **Completions** as you type (Ctrl+Space), documentation on hover, and parameter hints (Ctrl+Shift+Space).
+- **Quick fixes (Ctrl+.)** on an error, such as adding a missing `using` or implementing an interface.
+  In `.cs` files only.
+- **Format the file (Shift+Alt+F)**, following the project's `.editorconfig`. In `.cs` files only.
+
+- **Errors and warnings** are underlined as you type, before any build. The status line counts them;
+  click it, or press **Ctrl+Shift+M**, for the **Problems** panel: every problem in the whole project, and
+  a click goes to the line. F8 goes to the next one in the file. Problems Monaco finds in open JavaScript,
+  TypeScript, JSON and CSS files are listed too.
+
+What gets loaded is the solution above the file that lists its project, else the project. A `.cs` file
+outside any project works on its own, as `dotnet run file.cs` would run it. Unsaved text counts, and so do
+changes agents make on disk.
+
+- Needs the .NET SDK. The helper (`src/csharp/helper`) is built once, the first time, into REKIH's data
+  folder. It uses the Roslyn that comes with the SDK, so nothing is downloaded. It stops after 20 minutes
+  without use.
+- A project whose packages were never restored can't be checked; the Problems panel then has a
+  **Restore packages** button (`dotnet restore`).
+- A component named after its `.razor` file can't be renamed this way, and names inside strings and
+  comments are left alone.
+- Loading a project evaluates its build files, as Visual Studio does, so only open projects you trust.
+- In JavaScript and TypeScript, F2, F12 and Shift+F12 are Monaco's own and only know the files you have open.
+
 ## Logging
 
 Click the bird (top left). Under **Logging**:
@@ -301,11 +361,12 @@ every agent in the workspace at once.
   (VS Code's editor). The code is in `src/`: `main.js` (window, terminals, files), `core.js`
   (layout file, shells per system), `renderer/` (the page), `qwen/` (the Qwen agent),
   `overseer/` (`capture.js` saves the snapshots in the app, `client.js` is `rekih client`,
-  `board.js` holds its logic, `projects.js` and `commands.js` the project tracker), `logger.js` (the log files) with `renderer/termlog.js` (terminal
+  `board.js` holds its logic, `projects.js` and `commands.js` the project tracker), `csharp/` (the C# helper and the part that talks to it), `edits.js` (changes to many files at once), `logger.js` (the log files) with `renderer/termlog.js` (terminal
   screen to log lines), `bin/` (the `rekih` command).
 - Debug switches (environment variables): `AIWS_PROFILE=<folder>` runs a separate copy with its own
   saved layout; `AIWS_DEBUG=1` logs the page's console to `<profile>/debug.log`;
   `AIWS_SCRIPT=<file.js>` runs a test script with real mouse and keyboard input;
+  `AIWS_OFFSCREEN=1` keeps that copy's window off the screen, `AIWS_SCRIPT_DELAY=<ms>` starts the script sooner;
   `AIWS_SCREENSHOT=<file.png>` saves a screenshot after 15 s.
 - The Qwen model settings are in `tools/qwen.Modelfile`: a 32k context and a reply cap. Without them
   Ollama may give the model so little room that it loses the question and never stops.

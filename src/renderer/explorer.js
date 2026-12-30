@@ -21,6 +21,7 @@ class Explorer {
     head.append(
       span('ex-title', 'Files'),
       ...(this.hooks.find ? [button('⌕', 'Find in files (Ctrl+Shift+F)', () => this.hooks.find())] : []),
+      ...(this.hooks.changes ? [button('±', 'Git changes (Ctrl+Shift+G)', () => this.hooks.changes())] : []),
       button('↑', 'Up one folder', () => this.tree.goUp()),
       this.backBtn = button('←', '', () => this.tree.goBack()),
       button('⟳', 'Refresh', () => this.tree.refresh()),
@@ -96,7 +97,7 @@ class Explorer {
 
   // The folder icon: opens it, or closes it (unpinning first if it was pinned).
   toggle() {
-    if (this.el.classList.contains('searching')) { this.el.classList.remove('searching'); this.show(); return; }
+    if (this.el.classList.contains('searching') || this.el.classList.contains('changes')) { this.el.classList.remove('searching', 'changes'); this.show(); return; }
     if (this.state.pinned) { this.setPinned(false); this.hide(); return; }
     if (this.isOpen()) this.hide();
     else this.show();
@@ -144,6 +145,7 @@ class Explorer {
   }
 
   contextMenu(entry, ev) {
+    if (!entry) { showMenu(FileOps.items(this.tree, null), ev.clientX, ev.clientY); return; }
     const items = entry.dir
       ? [
         ['Open a terminal here', () => this.hooks.openTerminal(entry.path)],
@@ -158,7 +160,7 @@ class Explorer {
         ['Show in file manager', () => window.ws.files.reveal(entry.path)],
         ['Copy path', () => navigator.clipboard.writeText(entry.path)],
       ];
-    showMenu(items, ev.clientX, ev.clientY);
+    showMenu([...items, '-', ...FileOps.items(this.tree, entry)], ev.clientX, ev.clientY);
   }
 
   // The line between tree and preview moves; the share is saved.

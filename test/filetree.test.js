@@ -25,6 +25,7 @@ class El {
   append(...els) { for (const e of els) { if (e.parent) e.parent.children = e.parent.children.filter((x) => x !== e); e.parent = this; this.children.push(e); } }
   appendChild(e) { this.append(e); return e; }
   replaceChildren(...els) { for (const c of this.children) c.parent = null; this.children = []; this.append(...els); }
+  focus() {}
   addEventListener(type, fn) { (this.on[type] = this.on[type] || []).push(fn); }
   fire(type) { for (const fn of this.on[type] || []) fn({ stopPropagation() {}, preventDefault() {} }); }
   all() { return this.children.flatMap((c) => [c, ...c.all()]); }
@@ -124,6 +125,30 @@ test('the button on a folder row makes that folder the top one, without opening 
   assert.deepStrictEqual([tree.root, s.names(tree)], [s.at('Projects/App/SecsGem'), ['Host.cs']]);
   await tree.goBack();
   assert.deepStrictEqual([tree.root, s.names(tree)], [s.at('Projects'), ['App', 'SecsGem', 'notes.txt']]);
+});
+
+test('back still finds its folder after a folder in it was renamed', async (t) => {
+  const s = setup(t, ['Projects/App/a.cs']);
+  const tree = await s.make(s.at('Projects/App'));
+  await tree.goUp();
+  fs.renameSync(s.at('Projects/App'), s.at('Projects/Shop'));
+  tree.renamed(s.at('Projects/App'), s.at('Projects/Shop'));
+  await tree.refresh();
+  assert.ok(s.row(tree, 'Projects/Shop').classList.contains('selected'));
+  await tree.goBack();
+  assert.deepStrictEqual([tree.root, s.names(tree)], [s.at('Projects/Shop'), ['a.cs']]);
+});
+
+test('a refresh overtaken by a newer one is done when that one is', async (t) => {
+  const s = setup(t, ['a.txt']);
+  const tree = await s.make();
+  let n = 0;
+  s.lists.before = () => new Promise((r) => setTimeout(r, n++ ? 60 : 5)); // the second one is slower
+  const first = tree.refresh();
+  s.put('b.txt');
+  tree.refresh();
+  await first;
+  assert.deepStrictEqual(s.names(tree), ['a.txt', 'b.txt']);
 });
 
 test('up at the top of the drive changes nothing', async (t) => {

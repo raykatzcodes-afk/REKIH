@@ -27,6 +27,9 @@ function loadMonaco() {
           },
         });
         monacoApi = monaco;
+        for (const [id, label, order] of [['undo', 'Undo', 1], ['redo', 'Redo', 2]]) {
+          monaco.editor.addEditorAction({ id: `rekih.${id}`, label, contextMenuGroupId: '0_undo', contextMenuOrder: order, run: (ed) => ed.trigger('menu', id) });
+        }
         resolve(monaco);
       }, reject);
     };
@@ -163,6 +166,33 @@ function applyEdits(doc, list) {
   markChanged(doc, list);
 }
 
+// Puts in what changed on disk, leaving your own undo and redo steps as they are (LineDiff.takeIn).
+// The cursor stays on its text and nothing scrolls.
+function takeDisk(doc, theirs, list) {
+  const m = doc.model;
+  const views = monacoApi.editor.getEditors().filter((e) => e.getModel() === m).map((e) => ({
+    e, top: e.getScrollTop(), left: e.getScrollLeft(),
+    sel: e.getSelections().map((s) => [[s.selectionStartLineNumber, s.selectionStartColumn], [s.positionLineNumber, s.positionColumn]]
+      .map(([lineNumber, column]) => LineDiff.shift(m.getOffsetAt({ lineNumber, column }), list))),
+  }));
+  const spot = (p) => new monacoApi.Selection(p.lineNumber, p.column, p.lineNumber, p.column);
+  const put = (model, _text, edits, asStep) => {
+    const ops = edits.map((e) => ({ range: monacoApi.Range.fromPositions(model.getPositionAt(e.start), model.getPositionAt(e.end)), text: e.text }));
+    if (!asStep) { model.applyEdits(ops); return; }
+    model.pushStackElement();
+    const last = edits[edits.length - 1];
+    model.pushEditOperations([spot(model.getPositionAt(last.end))], ops, () => [spot(model.getPositionAt(LineDiff.shift(last.end, edits)))]);
+    model.pushStackElement();
+  };
+  EditorTab.hold = true;
+  try { doc.savedAlt = LineDiff.takeIn(m, doc.base, theirs, put).alt; } finally { EditorTab.hold = false; }
+  for (const v of views) {
+    v.e.setSelections(v.sel.map(([a, b]) => { const p = m.getPositionAt(a), q = m.getPositionAt(b); return new monacoApi.Selection(p.lineNumber, p.column, q.lineNumber, q.column); }));
+    v.e.setScrollPosition({ scrollTop: v.top, scrollLeft: v.left }, 1);
+  }
+  markChanged(doc, list);
+}
+
 function markChanged(doc, list) {
   if (!monacoApi) return;
   const lane = monacoApi.editor.OverviewRulerLane.Right;
@@ -203,8 +233,7 @@ async function syncDoc(file) {
       if (!doc.conflict) { doc.conflict = true; EditorTab.refreshAll(); }
       return;
     }
-    applyEdits(doc, r.edits);
-    if (!dirty) doc.savedAlt = doc.model.getAlternativeVersionId();
+    takeDisk(doc, theirs, r.edits);
     const lines = r.edits.map((e) => e.line + 1);
     const where = lines.length === 1 ? `line ${lines[0]}` : `lines ${lines.slice(0, 4).join(', ')}${lines.length > 4 ? '…' : ''}`;
     for (const t of EditorTab.all) if (t.tab.file === file) t.flash(`${baseName(file)} changed on disk: took in ${r.edits.length} change${r.edits.length === 1 ? '' : 's'} at ${where}${dirty ? ', merged with your unsaved edits' : ''}`);
@@ -476,6 +505,7 @@ class EditorTab {
   }
 
   static refreshAll() {
+    if (EditorTab.hold) return;
     for (const t of EditorTab.all) t.render();
   }
 }
@@ -502,6 +532,15 @@ function mkButton(text, title, onClick, cls = 'iconbtn') {
   b.addEventListener('click', onClick);
   return b;
 }
+
+// Edit > Undo and Redo. The code editor keeps its own history, which the page's own undo cannot reach.
+window.ws.onEdit((what) => {
+  const at = document.activeElement;
+  const inText = at && at.matches('.monaco-editor .inputarea, .monaco-editor .native-edit-context');
+  const editor = inText && monacoApi.editor.getEditors().find((e) => e.getDomNode().contains(at));
+  if (editor) editor.trigger('menu', what);
+  else document.execCommand(what);
+});
 
 window.EditorTab = EditorTab;
 window.loadMonaco = loadMonaco;

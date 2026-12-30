@@ -1,6 +1,6 @@
 // Main process: the window, the saved layout and the terminals (one pseudo-terminal per tab).
 'use strict';
-const { app, BrowserWindow, ipcMain, Menu, shell, dialog, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, dialog, desktopCapturer, webContents } = require('electron');
 const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -457,11 +457,31 @@ app.on('web-contents-created', (_e, contents) => {
   });
 });
 
+// Undo or redo where the focus is: in a web page in a browser tab, or in REKIH's own page.
+function editDo(what) {
+  const wc = webContents.getFocusedWebContents() || (focus && focus.webContents);
+  if (!wc) return;
+  if (windows.has(wc.id)) wc.send('edit:do', what);
+  else wc[what]();
+}
+
 function buildMenu() {
   const isMac = process.platform === 'darwin';
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(isMac ? [{ role: 'appMenu' }] : []),
-    { role: 'editMenu' },
+    {
+      label: 'Edit',
+      submenu: [
+        // Not the built-in roles: those never reach the code editor's own history. The keys are the
+        // page's business; the menu only shows them (macOS sends them through the menu).
+        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', registerAccelerator: isMac, click: () => editDo('undo') },
+        { label: 'Redo', accelerator: isMac ? 'Shift+Cmd+Z' : 'Ctrl+Y', registerAccelerator: isMac, click: () => editDo('redo') },
+        { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'delete' },
+        { type: 'separator' },
+        { role: 'selectAll' },
+      ],
+    },
     {
       label: 'View',
       submenu: [

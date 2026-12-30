@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('ws', {
   ollamaModels: (host) => ipcRenderer.invoke('ollama:models', host),
   onData: (cb) => ipcRenderer.on('pty:data', (_e, id, data) => cb(id, data)),
   onExit: (cb) => ipcRenderer.on('pty:exit', (_e, id, code) => cb(id, code)),
+  onEdit: (cb) => ipcRenderer.on('edit:do', (_e, what) => cb(what)),
   onReset: (cb) => ipcRenderer.on('ui:reset', () => cb()),
   onOverseer: (cb) => ipcRenderer.on('overseer:watching', (_e, on) => cb(on)),
   log: {

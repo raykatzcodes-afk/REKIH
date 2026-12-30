@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { projectOf } = require('./vsmicro/host');
+const { namespaceOf, styleOf, isName } = require('./newcs');
 
 // Why a name can't be used, or null. New files may name folders on the way: "Models/Station.cs".
 function badName(name, { slashes = false, platform = process.platform } = {}) {
@@ -25,17 +26,16 @@ function starter(file) {
   if (!/\.cs$/i.test(file)) return '';
   const project = projectOf(file);
   const name = path.basename(file, path.extname(file));
-  if (!project || !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name)) return '';
-  const m = /<RootNamespace>\s*([^<]+?)\s*<\/RootNamespace>/.exec(fs.readFileSync(project, 'utf8'));
-  const folders = path.relative(path.dirname(project), path.dirname(file)).split(path.sep).filter(Boolean);
-  const space = [m ? m[1] : path.basename(project, path.extname(project)), ...folders]
-    .flatMap((p) => p.split('.')).map((p) => p.replace(/[^\p{L}\p{N}_]/gu, '_').replace(/^(?=\p{N})/u, '_')).join('.');
-  return `namespace ${space};\n\npublic ${/^I\p{Lu}/u.test(name) ? 'interface' : 'class'} ${name}\n{\n}\n`;
+  if (!project || !isName(name)) return '';
+  const space = namespaceOf(project, path.dirname(file)), style = styleOf(project);
+  const type = `public ${/^I\p{Lu}/u.test(name) ? 'interface' : 'class'} ${name}\n{\n}`;
+  const text = style.scoped ? `namespace ${space};\n\n${type}\n` : `namespace ${space}\n{\n${type.replace(/^/gm, '    ')}\n}\n`;
+  return text.replace(/\n/g, style.eol);
 }
 
 const said = (err, what) => ({ ok: false, error: err.code === 'EEXIST' ? `${what} already exists.` : err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY' ? `${what} is in use or protected.` : err.message });
 
-function create(dir, name, folder) {
+function create(dir, name, folder, empty) {
   const bad = badName(name, { slashes: true });
   if (bad) return { ok: false, error: bad };
   const file = path.join(dir, ...name.split(/[\\/]/));
@@ -45,7 +45,7 @@ function create(dir, name, folder) {
       fs.mkdirSync(file, { recursive: true });
     } else {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, starter(file), { flag: 'wx' });
+      fs.writeFileSync(file, empty ? '' : starter(file), { flag: 'wx' });
     }
     return { ok: true, path: file };
   } catch (err) { return said(err, name); }

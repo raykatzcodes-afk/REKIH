@@ -21,6 +21,7 @@ const { createCsharp } = require('./csharp/host');
 const edits = require('./edits');
 const git = require('./git');
 const fileops = require('./fileops');
+const { createCs } = require('./newcs');
 const { createSettings } = require('./settings');
 
 // The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
@@ -248,7 +249,8 @@ ipcMain.handle('fs:write', async (_e, file, text) => {
   }
 });
 
-ipcMain.handle('fs:create', (_e, dir, name, folder) => fileops.create(dir, String(name), !!folder));
+ipcMain.handle('fs:create', (_e, dir, name, folder, empty) => fileops.create(dir, String(name), !!folder, !!empty));
+ipcMain.handle('fs:createCs', (_e, dir, kind, name) => createCs(dir, kind, String(name)));
 ipcMain.handle('fs:rename', (_e, from, to) => fileops.rename(from, to));
 ipcMain.handle('fs:trash', async (_e, p) => {
   try { await shell.trashItem(path.normalize(p)); return { ok: true }; } catch (err) { return { ok: false, error: err.message || 'It is in use or protected.' }; }

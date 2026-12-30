@@ -1062,6 +1062,13 @@ Commands.add('C#', [
   ['cs.build', 'Build project', 'Ctrl+Shift+B', () => currentEditor().buildCs(), 'shown', withCs],
   ['cs.design', 'Show in VSMicro', 'F7', () => currentEditor().design(), 'shown', withCs],
 ]);
+Commands.add('New', FileOps.kinds.map(([kind, text]) => [`new.${kind}`, `New ${text === 'xUnit test class' ? text : text.toLowerCase()}…`, '', async () => {
+  const t = await anyEditor();
+  if (!t.tab.sidebar) { t.toggleSidebar(); t.render(); }
+  if (t.tab.file) await t.tree.reveal(t.tab.file); // next to the file you are in
+  const row = t.tree.selected && t.tree.rowOf(t.tree.selected);
+  FileOps.createKind(t.tree, row ? row.entry : null, kind);
+}]));
 Commands.add('Git', [
   ['git.changes', 'Git changes', 'Ctrl+Shift+G', () => changes.toggle(), 'always'],
   ['git.diff', 'Compare file with last commit', '', () => { const t = currentEditor(); DiffView.show(t, { file: t.tab.file }); }, 'app', withFile],
@@ -1102,7 +1109,7 @@ async function saveAll() {
   if (t) t.flash(left ? `${left} file${left === 1 ? '' : 's'} could not be saved.` : n ? `Saved ${n} file${n === 1 ? '' : 's'}.` : 'Everything is saved already.');
 }
 
-FileOps.openFile = (file) => openInEditor(file);
+FileOps.openFile = (file, at) => openInEditor(file, null, at);
 FileOps.say = (text) => { const t = currentEditor(); if (t) t.flash(text, null, 8000); else alert(text); };
 FileOps.onMoved = (from, to) => {
   places.moved(from, to);

@@ -340,7 +340,7 @@ class EditorTab {
     this.tree = new FileTree(this.side, tab.root, {
       onRoot: (root) => { tab.root = root; this.renderRoot(); this.onChange(); },
       onSelect: (e) => { if (!e.dir) this.open(e.path); },
-      onContext: (e, ev) => showMenu([...(e && !e.dir ? [['Open', () => this.open(e.path)]] : []), ...FileOps.items(this.tree, e), ...(e ? ['-', ['Show in file manager', () => window.ws.files.reveal(e.path)], ['Copy path', () => navigator.clipboard.writeText(e.path)]] : [])], ev.clientX, ev.clientY),
+      onContext: (e, ev) => showMenu([...(e && !e.dir ? [['Open', () => this.open(e.path)]] : []), ...FileOps.items(this.tree, e, ev), ...(e ? ['-', ['Show in file manager', () => window.ws.files.reveal(e.path)], ['Copy path', () => navigator.clipboard.writeText(e.path)]] : [])], ev.clientX, ev.clientY),
     });
     this.tree.setRoot(tab.root).then(() => this.renderRoot());
 

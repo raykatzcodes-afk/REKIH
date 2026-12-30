@@ -27,6 +27,23 @@ const FileOps = {
     if (!folder && FileOps.openFile) FileOps.openFile(r.path);
   },
 
+  // New C# files: [kind, menu text, what the name box says].
+  kinds: [['class', 'Class', 'Class name, e.g. Slot or Buffer<T>'], ['interface', 'Interface', 'Interface name, e.g. ISlot'], ['record', 'Record', 'Record name'],
+    ['enum', 'Enum', 'Enum name'], ['test', 'xUnit test class', 'Test class name, e.g. SlotTests'], ['empty', 'Empty file', 'File name, e.g. notes.txt']],
+
+  // Asks for the name, makes the file, shows it in the list and opens it with the cursor in the body.
+  async createKind(tree, entry, kind) {
+    const dir = !entry ? tree.root : entry.dir ? entry.path : FileOps.dir(entry.path);
+    const name = await tree.askName(dir, FileOps.kinds.find(([k]) => k === kind)[2]);
+    if (!name) return;
+    const r = await (kind === 'empty' ? window.ws.files.create(dir, name, false, true) : window.ws.files.createCs(dir, kind, name));
+    if (!r.ok) { FileOps.tell(r.error); return; }
+    await FileOps.refreshTrees();
+    await tree.reveal(r.path);
+    if (FileOps.openFile) await FileOps.openFile(r.path, r.line && { line: r.line, col: r.col, len: 0 });
+    if (r.note) FileOps.tell(r.note);
+  },
+
   async askRename(tree, entry) {
     const name = await tree.askName(null, entry.name, entry);
     if (!name || name === entry.name) return;
@@ -59,9 +76,11 @@ const FileOps = {
     await FileOps.refreshTrees();
   },
 
-  // The menu part both trees share. entry null: the empty space below the files.
-  items(tree, entry) {
+  // The menu part both trees share. entry null: the empty space below the files. ev: the right-click.
+  items(tree, entry, ev) {
     return [
+      ['New ▸', () => showMenu([['New'], ...FileOps.kinds.flatMap(([kind, text]) => [...(kind === 'empty' ? ['-'] : []), [text, () => FileOps.createKind(tree, entry, kind)]])], ev.clientX, ev.clientY),
+        { title: 'A class, interface, record, enum, xUnit test class or empty file' }],
       ['New file…', () => FileOps.create(tree, entry, false)],
       ['New folder…', () => FileOps.create(tree, entry, true)],
       ...(entry ? [['Rename…', () => FileOps.askRename(tree, entry), { key: 'F2' }], ['Delete', () => FileOps.remove(entry), { key: 'Del' }]] : []),

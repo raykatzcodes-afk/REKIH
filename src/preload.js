@@ -42,6 +42,10 @@ contextBridge.exposeInMainWorld('ws', {
     files: (root, query, opts) => ipcRenderer.invoke('search:files', root, query, opts),
     rootFor: (file, fallback) => ipcRenderer.invoke('search:rootFor', file, fallback),
   },
+  tests: {
+    run: (file, what) => ipcRenderer.invoke('tests:run', file, what),
+    stop: () => ipcRenderer.send('tests:stop'),
+  },
   edits: {
     apply: (files) => ipcRenderer.invoke('edits:apply', files),
     undo: (id) => ipcRenderer.invoke('edits:undo', id),

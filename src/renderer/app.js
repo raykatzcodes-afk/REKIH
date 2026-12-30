@@ -1060,6 +1060,8 @@ Commands.add('C#', [
   ['cs.fix', 'Quick fix', 'Ctrl+.', act('editor.action.quickFix'), 'shown', withFile],
   ['cs.format', 'Format file', 'Shift+Alt+F', act('editor.action.formatDocument'), 'shown', withFile],
   ['cs.build', 'Build project', 'Ctrl+Shift+B', () => currentEditor().buildCs(), 'shown', withCs],
+  ['cs.test', 'Run test at cursor', 'Alt+T', () => CsTests.run(currentEditor(), true), 'shown', withCs],
+  ['cs.tests', 'Run tests in file', 'Shift+Alt+T', () => CsTests.run(currentEditor(), false), 'shown', withCs],
   ['cs.design', 'Show in VSMicro', 'F7', () => currentEditor().design(), 'shown', withCs],
 ]);
 Commands.add('New', FileOps.kinds.map(([kind, text]) => [`new.${kind}`, `New ${text === 'xUnit test class' ? text : text.toLowerCase()}…`, '', async () => {

@@ -420,6 +420,12 @@ body.drag-nw, body.drag-nw #dragsheet { cursor: nwse-resize; }
 .rp-row.add .sr-code { color: #a6da95; }
 .rp-kind { flex: none; color: var(--accent); font: 11px "Segoe UI", system-ui, sans-serif; }
 .rp-row.error, .rp-row.warning { padding-left: 12px; font-size: 12px; line-height: 20px; }
+.rp-row.test { padding-left: 12px; font-size: 12px; line-height: 20px; }
+.rp-row.passed .rp-sev { color: #a6da95; }
+.rp-row.failed .rp-sev { color: var(--danger); }
+.rp-row.skipped .rp-sev { color: var(--dim); }
+.rp-message { padding: 2px 12px 6px 32px; white-space: pre-wrap; user-select: text; font: 12px/1.5 "Cascadia Mono", Consolas, Menlo, monospace; color: #ff9aa2; }
+.rp-out { white-space: pre-wrap; user-select: text; }
 .rp-row.error .rp-sev { color: var(--danger); }
 .rp-row.warning .rp-sev { color: #eed49f; }
 .rp-text { overflow: hidden; text-overflow: ellipsis; }

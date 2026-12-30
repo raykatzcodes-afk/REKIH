@@ -22,6 +22,7 @@ const edits = require('./edits');
 const git = require('./git');
 const fileops = require('./fileops');
 const { createCs } = require('./newcs');
+const { createTests } = require('./tests');
 const { createSettings } = require('./settings');
 
 // The `rekih` command (bin/) is on the PATH of REKIH's own terminals. In the installed app it sits
@@ -288,6 +289,9 @@ ipcMain.handle('csharp:ask', (e, method, params, key) => cs().ask(String(method)
 ipcMain.on('csharp:stop', () => { if (csharp) csharp.stop(); });
 ipcMain.handle('csharp:restore', (_e, file) => cs().restore(path.normalize(file)));
 ipcMain.on('csharp:text', (_e, file, text) => cs().setText(path.normalize(file), text));
+const tests = createTests();
+ipcMain.handle('tests:run', (_e, file, what) => tests.run(path.normalize(file), what));
+ipcMain.on('tests:stop', () => tests.stop());
 ipcMain.handle('edits:apply', (_e, files) => edits.applyToFiles(files));
 ipcMain.handle('edits:undo', (_e, id) => edits.undo(id));
 ipcMain.handle('git:status', (_e, p) => git.status(expandHome(p)));
@@ -609,5 +613,5 @@ function adoptOldLayout() {
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('window-all-closed', () => { killAll(); app.quit(); });
-  app.on('will-quit', () => { if (logger) logger.stop(); if (csharp) csharp.stop(); });
+  app.on('will-quit', () => { if (logger) logger.stop(); if (csharp) csharp.stop(); tests.stop(); });
 }

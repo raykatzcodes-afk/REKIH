@@ -128,6 +128,25 @@ class ResultsPanel {
     this.body.scrollTop = top;
   }
 
+  // Test results, failed ones first with their message. list null: still running.
+  tests(title, list, { note = '', info = '', again, stop } = {}) {
+    this.show('tests', title, note);
+    if (stop) this.tools.append(this.button('Stop', 'Stop the tests', stop));
+    if (again) this.tools.append(this.button('Run again', 'Save and run the same tests again', again));
+    this.body.replaceChildren();
+    if (info) this.body.append(this.make('div', 'rp-info rp-out', info));
+    const order = { failed: 0, skipped: 1, passed: 2 };
+    for (const t of [...(list || [])].sort((a, b) => order[a.outcome] - order[b.outcome])) {
+      const place = t.file ? { file: t.file, line: t.line, col: 1 } : null;
+      const r = this.row(`test ${t.outcome}`, place);
+      r.append(this.make('span', 'rp-sev', { passed: '✔', failed: '✖', skipped: '○' }[t.outcome]), this.make('span', 'rp-text', t.name.startsWith(t.method) && t.method ? t.name.slice(t.method.lastIndexOf('.') + 1) : t.name),
+        this.make('span', 'rp-id', t.outcome === 'skipped' ? 'skipped' : `${t.ms} ms`), this.make('span', 'rp-at', place ? `${t.file.split(/[\\/]/).pop()}:${t.line}` : ''));
+      this.body.append(r);
+      const more = [t.message, t.outcome === 'failed' && t.output ? `Output:\n${t.output}` : ''].filter(Boolean).join('\n');
+      if (more) this.body.append(this.make('div', 'rp-message', more.slice(0, 4000)));
+    }
+  }
+
   button(text, title, run, cls = 'ghost small') {
     const b = this.make('button', cls, text);
     b.title = title;

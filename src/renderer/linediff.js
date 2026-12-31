@@ -90,15 +90,12 @@ const LineDiff = (() => {
   // Three-way merge: `base` is what the editor last loaded or saved, `mine` the editor's text now
   // (with unsaved edits), `theirs` the file on disk now. Returns { ok: true, edits } to apply to
   // `mine` (offsets in `mine`, `line` in the result), or { ok: false } when both changed the same
-  // lines (or lines right next to each other).
-  function merge3(base, mine, theirs) {
+  // lines (or lines right next to each other). skipClashes: leave those changes out instead.
+  function merge3(base, mine, theirs, skipClashes) {
     const b = splitLines(base), m = splitLines(mine), t = splitLines(theirs);
-    const mh = diff(b, m), th = diff(b, t);
-    for (const h of th) {
-      for (const k of mh) {
-        if (h.a0 <= k.a1 && k.a0 <= h.a1) return { ok: false };
-      }
-    }
+    const mh = diff(b, m), all = diff(b, t);
+    const th = all.filter((h) => !mh.some((k) => h.a0 <= k.a1 && k.a0 <= h.a1));
+    if (th.length < all.length && !skipClashes) return { ok: false };
     const sm = starts(m);
     let added = 0; // lines `theirs` hunks before this one added to the result
     const out = [];
@@ -119,7 +116,62 @@ const LineDiff = (() => {
     return out + text.slice(pos);
   }
 
-  return { splitLines, diff, edits, merge3, apply };
+  // An edit without the characters it leaves as they are at both ends.
+  function trim(text, e) {
+    const old = text.slice(e.start, e.end);
+    const most = Math.min(old.length, e.text.length);
+    let pre = 0, suf = 0;
+    while (pre < most && old[pre] === e.text[pre]) pre++;
+    while (suf < most - pre && old[old.length - 1 - suf] === e.text[e.text.length - 1 - suf]) suf++;
+    if (old[pre - 1] === '\r') pre--; // never cut a line ending in two
+    if (suf && old[old.length - suf] === '\n') suf--;
+    return { start: e.start + pre, end: e.end - suf, text: e.text.slice(pre, e.text.length - suf) };
+  }
+
+  const MAX_STEPS = 100; // undo and redo steps carried over a change on disk, each way
+
+  // Puts a change on disk (base -> theirs) into an open file without it becoming an undo step: undo
+  // and redo go on through your own steps, each with the disk's change in it. The editor's steps only
+  // fit the text they were made in, so they are walked through, and made again on the new text.
+  // model: a Monaco model. put(model, text, edits, asStep) applies edits. Returns { alt }: the
+  // version id at which the text is the one on disk, or -1.
+  function takeIn(model, base, theirs, put) {
+    const states = [model.getValue()];
+    let back = 0, on = 0;
+    while (on < MAX_STEPS && model.canRedo()) { model.redo(); on++; states.push(model.getValue()); }
+    for (let i = 0; i < on; i++) model.undo();
+    while (back < MAX_STEPS && model.canUndo()) { model.undo(); back++; states.unshift(model.getValue()); }
+    const next = states.map((s) => apply(s, merge3(base, s, theirs, true).edits));
+
+    // With older steps left below, or none to make again, the change has to be a step itself.
+    const deeper = model.canUndo();
+    const again = next.some((s, i) => i && s !== next[i - 1]);
+    put(model, states[0], edits(states[0], next[0]), deeper || (!again && states.length > 1));
+    let alt = next[0] === theirs ? model.getAlternativeVersionId() : -1;
+    let undo = 0;
+    for (let i = 1; i < next.length; i++) {
+      if (next[i] === next[i - 1]) continue;
+      put(model, next[i - 1], edits(next[i - 1], next[i]).map((e) => trim(next[i - 1], e)), true);
+      if (i > back) undo++;
+      if (next[i] === theirs) alt = model.getAlternativeVersionId();
+    }
+    while (undo--) model.undo();
+    if (model.getValue() === theirs) alt = model.getAlternativeVersionId();
+    return { alt };
+  }
+
+  // Where a position (offset) ends up after edits.
+  function shift(at, list) {
+    let by = 0;
+    for (const e of list) {
+      if (e.end <= at) by += e.text.length - (e.end - e.start);
+      else if (e.start < at) return e.start + by + Math.min(at - e.start, e.text.length);
+      else break;
+    }
+    return at + by;
+  }
+
+  return { splitLines, diff, edits, merge3, apply, takeIn, shift };
 })();
 
 if (typeof module !== 'undefined') module.exports = LineDiff;

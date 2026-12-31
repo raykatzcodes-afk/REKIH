@@ -3,6 +3,14 @@
 (function (root) {
   const MIN_SHARE = 0.05; // a pane never shrinks below 5% of its split
 
+  // The width of an editor's file list, for a wanted width in a tab this wide: the names stay readable
+  // and the code keeps some room. Anything that is not a number gives the usual width.
+  const SIDE_WIDTH = 240;
+  function sideWidth(want, tabWidth) {
+    const w = Number.isFinite(want) ? Math.round(want) : SIDE_WIDTH;
+    return Math.max(120, Math.min(w, Math.max(120, tabWidth - 240)));
+  }
+
   // Dragging the gutter between children i and i+1 by `delta` (in size units) moves size from
   // one to the other; their sum never changes and neither drops below the minimum.
   function resizePair(sizes, i, delta) {
@@ -193,7 +201,7 @@
   }
 
   const api = {
-    resizePair, normaliseUrl, findParent, splitPane, removePane, openProject, workFolder, dropZone, moveTab, findSource, clampPip,
+    sideWidth, SIDE_WIDTH, resizePair, normaliseUrl, findParent, splitPane, removePane, openProject, workFolder, dropZone, moveTab, findSource, clampPip,
     safeModel, safeHost, DEFAULT_LOCAL_MODEL, DEFAULT_OLLAMA_HOST,
     MIN_SHARE, HOME_URL, QWEN_COMMAND, QWEN_CHAT_COMMAND, OLD_QWEN_COMMANDS, ALL_PROJECTS,
   };

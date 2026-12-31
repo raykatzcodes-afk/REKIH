@@ -6,7 +6,7 @@ const {
   defaultWorkspace, isWorkspace, migrateWorkspace, resolveCwd, shellFor, sortEntries, looksBinary,
 } = require('../src/core');
 const {
-  resizePair, normaliseUrl, splitPane, removePane, openProject, workFolder, HOME_URL, QWEN_COMMAND,
+  sideWidth, SIDE_WIDTH, resizePair, normaliseUrl, splitPane, removePane, openProject, workFolder, HOME_URL, QWEN_COMMAND,
   dropZone, moveTab, findSource, clampPip,
 } = require('../src/renderer/layout');
 
@@ -238,4 +238,12 @@ test('opening a project moves every terminal, editor and the drawer there and re
   assert.strictEqual(ws.project, null, 'back to all projects');
   assert.strictEqual(workFolder(ws), '~/Projects');
   assert.strictEqual(ws.recentProjects.length, 2);
+});
+
+test('the editor file list follows a drag, but leaves room for its names and for the code', () => {
+  assert.strictEqual(sideWidth(360, 1200), 360);
+  assert.strictEqual(sideWidth(10, 1200), 120);
+  assert.strictEqual(sideWidth(5000, 1200), 960);
+  assert.strictEqual(sideWidth(300, 200), 120);
+  assert.strictEqual(sideWidth(undefined, 1200), SIDE_WIDTH);
 });

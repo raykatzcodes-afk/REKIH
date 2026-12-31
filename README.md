@@ -111,6 +111,7 @@ REKIH runs these in its tabs; install the ones you want. Tabs whose tool is miss
 - **New C# files**: right-click a folder or file → **New ▸** → Class, Interface, Record, Enum, xUnit test class or
   Empty file (or "New class…" in the palette, F1). Type only the name; `Buffer<T>` makes `Buffer.cs`. The namespace
   comes from the folder and the project, written the way the project's other files do it, and the cursor is in the body.
+- **Width of the file list**: drag the edge between the list and the code. A double-click on it goes back to the usual width.
 - **New, rename, delete**: right-click in a file list, or Ctrl+N, F2 and Delete. A new `.cs` file in a project
   starts with its namespace and a class of that name; `Models/Station.cs` makes the folder too. Deleting moves
   to the Recycle Bin after asking. A renamed file stays open with its unsaved edits. Renaming a file does not

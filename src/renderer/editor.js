@@ -314,7 +314,7 @@ setInterval(async () => {
 // ---------- the tab ----------
 
 class EditorTab {
-  // tab: the saved tab object { root, files: [paths], file, sidebar }
+  // tab: the saved tab object { root, files: [paths], file, sidebar, sideWidth }
   constructor(hostEl, tab, onChange) {
     this.tab = tab;
     this.onChange = onChange;
@@ -343,6 +343,12 @@ class EditorTab {
       onContext: (e, ev) => showMenu([...(e && !e.dir ? [['Open', () => this.open(e.path)]] : []), ...FileOps.items(this.tree, e, ev), ...(e ? ['-', ['Show in file manager', () => window.ws.files.reveal(e.path)], ['Copy path', () => navigator.clipboard.writeText(e.path)]] : [])], ev.clientX, ev.clientY),
     });
     this.tree.setRoot(tab.root).then(() => this.renderRoot());
+    this.sideGrip = document.createElement('div');
+    this.sideGrip.className = 'side-grip';
+    this.sideGrip.title = 'Drag to resize, double-click for the usual width';
+    this.side.appendChild(this.sideGrip);
+    if (Number.isFinite(tab.sideWidth)) this.side.style.width = `${tab.sideWidth}px`;
+    this.dragSide();
 
     const mainCol = document.createElement('div');
     mainCol.className = 'editor-main';
@@ -402,6 +408,38 @@ class EditorTab {
     this.rootLabel.textContent = this.tree.root;
     this.rootLabel.title = this.tree.root;
     this.tree.syncBack(this.backBtn);
+  }
+
+  // The edge between the file list and the code: drag it to make the list wider or narrower.
+  dragSide() {
+    const grip = this.sideGrip;
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      grip.classList.add('active');
+      document.body.classList.add('dragging', 'drag-x');
+      const from = this.side.getBoundingClientRect().width;
+      const move = (ev) => {
+        if (ev.clientX === e.clientX && this.tab.sideWidth == null) return; // a click is not a drag
+        this.tab.sideWidth = window.Layout.sideWidth(from + ev.clientX - e.clientX, this.el.clientWidth);
+        this.side.style.width = `${this.tab.sideWidth}px`;
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        for (const end of ['pointerup', 'pointercancel']) grip.removeEventListener(end, up);
+        grip.classList.remove('active');
+        document.body.classList.remove('dragging', 'drag-x');
+        this.onChange();
+      };
+      grip.addEventListener('pointermove', move);
+      for (const end of ['pointerup', 'pointercancel']) grip.addEventListener(end, up);
+    });
+    grip.addEventListener('dblclick', () => {
+      delete this.tab.sideWidth;
+      this.side.style.width = '';
+      this.onChange();
+    });
   }
 
   toggleSidebar() {
